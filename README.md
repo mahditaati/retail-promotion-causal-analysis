@@ -1,0 +1,80 @@
+# Retail Promotion Causal Analysis
+
+Did 30 retail promotion campaigns actually cause extra sales, and did that extra margin pay
+for the discounts? This project answers that with the Dunnhumby *The Complete Journey*
+dataset.
+
+It started as our team's entry to the POL2 Hackathon (Promotion Analysis & Optimization).
+The notebook as it was submitted is kept under the tag
+[`v0.1-hackathon-submission`](https://github.com/mahditaati/retail-promotion-causal-analysis/tree/v0.1-hackathon-submission).
+
+## The question
+
+Higher sales during a campaign do not show that the campaign caused them. Some of the increase
+would have happened anyway because of season, trend or price. Some may come from the retailer's
+own products in the same category, and some may be purchases moved forward from the weeks after
+the campaign. The analysis estimates what targeted households would have bought without the
+campaign and judges each campaign on profit, not volume.
+
+For each campaign:
+
+1. Did sales of the promoted products go up because of the campaign?
+2. Did it take sales from other products, or pull purchases forward?
+3. Did the extra margin cover the cost of the discounts?
+4. Which kinds of campaigns worked better, and what should run next?
+
+## Data
+
+2,500 households over 102 weeks: about 2.6 million transactions, 30 campaigns of three types,
+coupon and redemption records, a product hierarchy, and demographics for 801 households.
+The data is not included here. See [`data/README.md`](data/README.md) for where to download it.
+
+## Method
+
+| Step | What the notebook does |
+|---|---|
+| Data audit | Checks the transaction file first. About 1% of rows hold 98.7% of all units, so raw quantity is not usable as a volume measure. |
+| Treatment | One row per household and campaign. A household is treated if the campaign targeted it. Coupon redemption is an outcome, not the treatment. |
+| Outcomes | Spend on the campaign's coupon products, on the rest of their category, and on the whole basket, before, during and after the campaign. The length of the after period is based on how often each product category is normally bought again. |
+| Estimation | Difference-in-differences with propensity-score matching. Each targeted household is paired with a similar household that was not targeted, and both are measured over the same weeks. |
+| Pooling | Campaign estimates are partially pooled within campaign type (empirical Bayes, DerSimonian-Laird), so small campaigns do not rank high by chance. |
+| Checks | Placebo tests on households that no campaign targeted, and a 50/50 split of households to correct the winner's curse when choosing the best campaigns. |
+| Economics | Regular price recovered from purchase history, discount depth, break-even lift, incremental profit with bootstrap intervals, and ROI with Fieller intervals. Gross margin is not in the data and is assumed to be 30%. |
+| Decision | A verdict for each campaign, patterns by discount depth, department and campaign length, a recommended next campaign and a list of campaigns to stop. |
+
+## Repository structure
+
+```
+.
+├── notebooks/
+│   └── promotion_analysis.ipynb   # full analysis
+├── data/                          # Dunnhumby CSV files go here (not tracked)
+└── requirements.txt
+```
+
+## Running it
+
+Requires Python 3.12.
+
+```bash
+git clone https://github.com/mahditaati/retail-promotion-causal-analysis.git
+cd retail-promotion-causal-analysis
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Download the data into `data/`, then open `notebooks/promotion_analysis.ipynb` and run all
+cells. Results and figures are written to `pipeline_output/`.
+
+## Team
+
+- Sarina Mahmoudi ([@sarina-mh](https://github.com/sarina-mh))
+- Mohammad Mahdi Taati ([@mahditaati](https://github.com/mahditaati))
+- Zahra Rahmani ([@ThereIsNoZera](https://github.com/ThereIsNoZera))
+
+## License
+
+Copyright (c) 2026 Sarina Mahmoudi, Mohammad Mahdi Taati and Zahra Rahmani. All rights reserved.
+The code is published for viewing only and is not licensed for reuse. The Dunnhumby data is not
+included and remains under Dunnhumby's terms.
