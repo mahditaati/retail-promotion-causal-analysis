@@ -1,0 +1,20 @@
+# Dataset (not redistributed, see data/README.md)
+data/*
+!data/README.md
+
+# Notebook outputs
+pipeline_output/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS and editors
+.DS_Store
+.vscode/
+.idea/
