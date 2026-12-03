@@ -38,7 +38,7 @@ The data is not included here. See [`data/README.md`](data/README.md) for where 
 | Outcomes | Spend on the campaign's coupon products, on the rest of their category, and on the whole basket, before, during and after the campaign. The length of the after period is based on how often each product category is normally bought again. |
 | Estimation | Difference-in-differences with propensity-score matching. Each targeted household is paired with a similar household that was not targeted, and both are measured over the same weeks. |
 | Pooling | Campaign estimates are partially pooled within campaign type (empirical Bayes, DerSimonian-Laird), so small campaigns do not rank high by chance. |
-| Checks | Placebo tests on households that no campaign targeted, and a 50/50 split of households to correct the winner's curse when choosing the best campaigns. |
+| Checks | Two tests for every campaign with its own estimate. A placebo test runs the same matching and DiD on fake treatment groups drawn from the campaign's control households, to tell a real lift from noise. A pre-trend test reruns the whole design with a fake start date four weeks earlier, to catch groups that were already drifting apart. A 50/50 split of households corrects the winner's curse when choosing the best campaigns. |
 | Economics | Regular price recovered from purchase history, discount depth, break-even lift, incremental profit with bootstrap intervals, and ROI with Fieller intervals. Gross margin is not in the data and is assumed to be 30%. |
 | Decision | A verdict for each campaign, patterns by discount depth, department and campaign length, a recommended next campaign and a list of campaigns to stop. |
 
