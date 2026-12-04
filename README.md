@@ -24,7 +24,8 @@ What changed since then, and why, is in [`docs/CHANGES_SINCE_HACKATHON.md`](docs
 - Recommendation: re-test campaign 19's mechanic with a randomized 20% holdout, and stop
   running overlapping campaigns on the same households so that campaigns can be measured.
 
-Full tables and figures: [`reports/results.md`](reports/results.md).
+Full tables and figures: [`reports/results.md`](reports/results.md). Slides:
+[`reports/presentation.pdf`](reports/presentation.pdf) (PowerPoint file next to it).
 
 ## The question
 
@@ -101,7 +102,7 @@ Alternatives tried and rejected:
 ├── notebooks/
 │   └── promotion_analysis.ipynb   # the analysis, step by step, with its results
 ├── src/promotion_analysis/        # the functions the notebook calls, one module per step
-├── reports/                       # results.md and its figures
+├── reports/                       # results.md, its figures and the slides
 ├── tests/                         # formula checks and a DiD run on synthetic data
 ├── data/                          # Dunnhumby CSV files go here (not tracked)
 ├── docs/
