@@ -9,7 +9,7 @@ import pandas as pd
 from .did import _comparison_rows
 from .economics import margin_on_shelf
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #

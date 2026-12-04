@@ -6,7 +6,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 def observed_post_days(campaign_desc, post_windows_by_campaign, last_data_day, default_post_weeks=4):

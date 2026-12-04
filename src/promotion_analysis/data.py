@@ -8,7 +8,7 @@ import pandas as pd
 
 from .config import Config
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #

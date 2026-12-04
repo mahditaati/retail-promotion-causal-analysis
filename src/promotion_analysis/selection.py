@@ -8,7 +8,7 @@ import pandas as pd
 
 from .did import pool_campaign_effects, run_campaign_did
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #

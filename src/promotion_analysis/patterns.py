@@ -9,7 +9,7 @@ import pandas as pd
 
 from .data import dedupe_coupon_table
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #

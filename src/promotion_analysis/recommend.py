@@ -9,7 +9,7 @@ import pandas as pd
 from .economics import margin_on_shelf
 from .leaderboard import CONFIRMED_LOSS, LIKELY_LOSS, PROFIT_VERDICTS
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #

@@ -20,7 +20,7 @@ import pandas as pd
 from .config import Config
 from .data import dedupe_coupon_table
 
-log = logging.getLogger("campaign_pipeline")
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #
