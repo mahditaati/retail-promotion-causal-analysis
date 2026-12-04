@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "promotion-analysis"
+version = "0.2.0"
+description = "Causal analysis of 30 retail promotion campaigns (Dunnhumby The Complete Journey)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy", "pandas", "matplotlib"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

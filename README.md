@@ -48,10 +48,13 @@ The data is not included here. See [`data/README.md`](data/README.md) for where 
 ```
 .
 ├── notebooks/
-│   └── promotion_analysis.ipynb   # full analysis
+│   └── promotion_analysis.ipynb   # the analysis, step by step, with its results
+├── src/promotion_analysis/        # the functions the notebook calls, one module per step
+├── tests/                         # formula checks and a DiD run on synthetic data
 ├── data/                          # Dunnhumby CSV files go here (not tracked)
 ├── docs/
 │   └── CHANGES_SINCE_HACKATHON.md # what changed after the submission
+├── pyproject.toml
 └── requirements.txt
 ```
 
@@ -67,8 +70,13 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+`requirements.txt` also installs the code in `src/` as the package `promotion_analysis`.
 Download the data into `data/`, then open `notebooks/promotion_analysis.ipynb` and run all
-cells. Results and figures are written to `pipeline_output/`.
+cells. Results and figures are written to `pipeline_output/`. The tests need no data:
+
+```bash
+python -m pytest
+```
 
 ## Team
 
