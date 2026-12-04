@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 import pandas as pd
 
@@ -70,7 +71,8 @@ def plot_discount_depth_scatter(campaign_level_patterns, save_dir="pipeline_outp
         )
 
     ax.axhline(0, color="black", linewidth=0.8)
-    ax.set_xlabel("Coupon depth (% of shelf price saved on redeemed units)")
+    ax.xaxis.set_major_formatter(PercentFormatter(1.0))
+    ax.set_xlabel("Coupon depth (share of shelf price saved on redeemed units)")
     ax.set_ylabel("Profit ($ per household-week)")
     ax.set_title("Discount depth vs. profit, by campaign verdict")
     ax.legend(fontsize=8, loc="best")
@@ -153,12 +155,9 @@ def plot_winners_curse_shrinkage(post_selection_summary, save_dir="pipeline_outp
             label="ranking estimate, half A (what selected it)")
     ax.errorbar(x, df["HELD_OUT_ESTIMATE_PER_WEEK"], yerr=1.96 * df["HELD_OUT_SE_PER_WEEK"],
                 fmt="o", color="#2ca02c", capsize=3, label="held-out estimate, half B (95% CI)")
-    for xi, campaign in zip(x, df["CAMPAIGN"]):
-        ax.annotate(str(campaign), (xi, df["RANKING_ESTIMATE_PER_WEEK_A"].iloc[xi]),
-                    fontsize=7, ha="center", va="bottom")
     ax.axhline(0, color="black", linewidth=0.8)
     ax.set_xticks(x)
-    ax.set_xticklabels([])
+    ax.set_xticklabels([f"Campaign {c}" for c in df["CAMPAIGN"]])
     ax.set_ylabel("Sales lift per household-week ($)")
     ax.set_title("Winner's curse: half-A ranking estimate vs. held-out half-B estimate")
     ax.legend(fontsize=8)
@@ -184,7 +183,7 @@ def plot_breakeven_kappa(margin_econ, save_dir="pipeline_output"):
     ax.axvline(1.0, color="black", linewidth=1.2, linestyle="--",
                label="break-even (100% of units would need to be incremental)")
     ax.set_xlabel("kappa* = retailer-paid coupon discount % / (margin on shelf price - loyalty discount %)")
-    ax.set_title("Break-even threshold per campaign\n(no model needed -- known before running anything)")
+    ax.set_title("Break-even share of extra units per campaign\n(from coupon depth and margin, before any estimate)")
     ax.legend(fontsize=8, loc="lower right")
     fig.tight_layout()
     fig.savefig(f"{save_dir}/fig_breakeven_kappa.png", dpi=150, bbox_inches="tight")
@@ -237,6 +236,7 @@ def plot_post_campaign_window(episodes, universal_outcomes, cfg, tables, campaig
         per_household = [totals[name].get(w, 0.0) / len(groups[name]) for w in weeks]
         ax.plot(weeks, per_household, "o-", color=color, label=f"{name} (n={len(groups[name])})")
     ax.axvspan(-0.5, (end - start + 1) / 7 - 0.5, color="#ffdd57", alpha=0.3, label="campaign window")
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.set_xlabel("Weeks relative to campaign start")
     ax.set_ylabel("Category spend per household ($ per week)")
     ax.set_title(f"Campaign {campaign_id}: category spend before, during and after the campaign")
