@@ -115,7 +115,9 @@ def compute_campaign_margin_economics(
                 "SHELF_VALUE": with_coupon["SHELF_VALUE"],
             }))
 
-    depth = pd.concat(coupon_units, ignore_index=True).groupby("CAMPAIGN").sum()
+    depth_columns = ["CAMPAIGN", "UNITS", "DISCOUNT", "RETAILER_DISCOUNT", "LOYALTY_DISCOUNT", "SHELF_VALUE"]
+    depth = pd.concat([pd.DataFrame(columns=depth_columns), *coupon_units], ignore_index=True)
+    depth = depth.astype({c: float for c in depth_columns[1:]}).groupby("CAMPAIGN").sum()
     depth["DISCOUNT_DEPTH_D"] = depth["DISCOUNT"] / depth["UNITS"]
     depth["DISCOUNT_DEPTH_PCT"] = depth["DISCOUNT"] / depth["SHELF_VALUE"]
     depth["RETAILER_DEPTH_PCT"] = depth["RETAILER_DISCOUNT"] / depth["SHELF_VALUE"]

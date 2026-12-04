@@ -242,7 +242,9 @@ def run_campaign_did(
     """
     For each campaign:
       1. Treated and control households from _comparison_rows, clean from
-         days_before_start before the start to the end of the campaign.
+         days_before_start before the start to the end of the campaign, with
+         both columns observed (a column of a window the household was not in
+         the panel for is NaN).
       2. DiD estimate = mean change of the treated households - mean change of the
          control households, where change = outcome_col - baseline_col, per week.
          baseline_col must hold the same outcome measured before the campaign, on
@@ -257,7 +259,9 @@ def run_campaign_did(
 
     Returns one row per campaign with the DiD estimate and its two-sample SE (used
     for pooling weights, and in the placebo test, which compares estimate / SE
-    with the same ratio on fake treatment groups: run_placebo_null).
+    with the same ratio on fake treatment groups: run_placebo_null), and the
+    treated households' mean baseline_col per week (TREATED_BASELINE_PER_WEEK),
+    the level the estimate is a change from.
     """
     log.info(f"DiD per campaign: {outcome_col} - {baseline_col}")
     results = []
@@ -274,6 +278,8 @@ def run_campaign_did(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
             days_before_start,
         )
+        treated_rows = treated_rows.dropna(subset=[outcome_col, baseline_col])
+        control_rows = control_rows.dropna(subset=[outcome_col, baseline_col])
 
         if len(treated_rows) < 10 or len(control_rows) < 10:
             results.append({"CAMPAIGN": campaign, "N_TREATED": len(treated_rows), "N_CONTROL": len(control_rows), "DID_ESTIMATE_PER_WEEK": np.nan, "NOTE": "insufficient sample -- not estimable"})
@@ -281,10 +287,10 @@ def run_campaign_did(
 
         change_treated = (treated_rows[outcome_col] - treated_rows[baseline_col]).to_numpy()
         change_control = (control_rows[outcome_col] - control_rows[baseline_col]).to_numpy()
-        did_estimate = (np.nanmean(change_treated) - np.nanmean(change_control)) / duration_weeks
+        did_estimate = (change_treated.mean() - change_control.mean()) / duration_weeks
         se = np.sqrt(
-            np.nanvar(change_treated, ddof=1) / len(change_treated)
-            + np.nanvar(change_control, ddof=1) / len(change_control)
+            change_treated.var(ddof=1) / len(change_treated)
+            + change_control.var(ddof=1) / len(change_control)
         ) / duration_weeks
         results.append({
             "CAMPAIGN": campaign,
@@ -292,6 +298,7 @@ def run_campaign_did(
             "N_CONTROL": len(control_rows),
             "DID_ESTIMATE_PER_WEEK": did_estimate,
             "SE_PER_WEEK": se,
+            "TREATED_BASELINE_PER_WEEK": treated_rows[baseline_col].mean() / duration_weeks,
             "NOTE": "single campaign -- pool across campaigns before reporting",
         })
 
@@ -435,6 +442,8 @@ def run_placebo_null(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
             days_before_start,
         )
+        treated_rows = treated_rows.dropna(subset=[outcome_col, baseline_col])
+        control_rows = control_rows.dropna(subset=[outcome_col, baseline_col])
         if len(treated_rows) < 10 or len(control_rows) < 10:
             continue  # no direct estimate to test
 
@@ -446,10 +455,10 @@ def run_placebo_null(
             is_treated = np.zeros(len(pool), dtype=bool)
             is_treated[rng.permutation(len(pool))[:n_fake_treated]] = True
             fake_treated, fake_control = change[is_treated], change[~is_treated]
-            placebo_did = (np.nanmean(fake_treated) - np.nanmean(fake_control)) / duration_weeks
+            placebo_did = (fake_treated.mean() - fake_control.mean()) / duration_weeks
             placebo_se = np.sqrt(
-                np.nanvar(fake_treated, ddof=1) / len(fake_treated)
-                + np.nanvar(fake_control, ddof=1) / len(fake_control)
+                fake_treated.var(ddof=1) / len(fake_treated)
+                + fake_control.var(ddof=1) / len(fake_control)
             ) / duration_weeks
             draws.append({"CAMPAIGN": campaign, "PLACEBO_DID_PER_WEEK": placebo_did,
                           "PLACEBO_T": placebo_did / placebo_se})
@@ -500,10 +509,11 @@ def run_level_adjusted_did(
     SE: treated sampling variance plus the variance of the fitted line at the
     treated mean level (heteroskedasticity-robust, HC1). A robustness check,
     not a replacement: it has no pre-trend test of its own, because the window
-    that test would use is the one the level comes from. It runs on the same
-    households as run_campaign_did, so the two can be read side by side: the
-    level is a covariate, not a change, and another campaign in its window would
-    only blur it, on treated and control households alike.
+    that test would use is the one the level comes from. It runs on the
+    households of run_campaign_did whose level is observed (in the panel over
+    that window), so the two can be read side by side: the level is a
+    covariate, not a change, and another campaign in its window would only blur
+    it, on treated and control households alike.
 
     Returns one row per campaign with a direct estimate: CAMPAIGN,
     ADJUSTED_DID_PER_WEEK, ADJUSTED_SE_PER_WEEK.
@@ -518,6 +528,8 @@ def run_level_adjusted_did(
         treated_rows, control_rows = _comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
         )
+        treated_rows = treated_rows.dropna(subset=[outcome_col, baseline_col, level_col])
+        control_rows = control_rows.dropna(subset=[outcome_col, baseline_col, level_col])
         if len(treated_rows) < 10 or len(control_rows) < 10:
             continue
 

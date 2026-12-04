@@ -54,9 +54,12 @@ def build_universal_outcomes(
     placeholder, are left out: NON_CATEGORY_COMMODITIES); "rival" products are the
     category minus the eligible products.
 
-    Rows: a household has a row for a campaign if it was in the panel over every
-    window the sales lift and its checks use, from the start of the window before
-    the pre window to the end of the campaign. A household is in the panel from
+    Rows: a household has a row for a campaign if it was in the panel over the
+    windows the sales lift uses, from the start of the pre window to the end of
+    the campaign. Columns of a window outside that span (the window before the
+    pre window, the post window, the fake-date windows) are NaN for a household
+    not in the panel over it, so each check drops only the households it cannot
+    use, and the sales lift keeps them. A household is in the panel from
     its first purchase to its last; one whose last purchase falls in the final
     exit_unseen_days of data may still be in it at the end, so it is taken to be.
     Spend a household in the panel did not have counts as zero. So the rows do not
@@ -78,6 +81,10 @@ def build_universal_outcomes(
                                   products: |RETAIL_DISC| + |COUPON_MATCH_DISC|, plus
                                   |COUPON_DISC| on its own brand (BRAND "Private"),
                                   where no manufacturer pays the coupon back.
+      Y_ELIGIBLE_MANUF_COUPON   : the other coupon discounts on eligible products,
+                                  |COUPON_DISC| on other brands, which manufacturers
+                                  pay back. Not a cost to the retailer; used for the
+                                  profit if the retailer funded them as well.
       Y_CATEGORY_SALES          : spend on the category.
       Y_RIVAL_SALES             : spend on rival products; its change is the
                                   cannibalization (a fall) or halo (a rise).
@@ -87,12 +94,13 @@ def build_universal_outcomes(
     so outcome - baseline is a like-for-like change:
       Y_BASELINE_ELIGIBLE_SALES, Y_BASELINE_ELIGIBLE_UNITS,
       Y_BASELINE_ELIGIBLE_SHELF_SALES, Y_BASELINE_ELIGIBLE_RETAILER_DISC,
+      Y_BASELINE_ELIGIBLE_MANUF_COUPON,
       Y_BASELINE_RIVAL_SALES    : baselines of the campaign-window outcomes above.
       Y_BASELINE_POST_CATEGORY_SALES : category spend, scaled to the post window.
 
     Window before the pre window, for the pre-trend test of the sales lift (fake
     start date one pre window earlier) and as the spend level of the level-adjusted
-    DiD:
+    DiD (NaN for a household not in the panel over that window):
       Y_EARLY_BASELINE_ELIGIBLE_SALES
 
     Post window (from post_windows_by_campaign, cut at the last day of data):
@@ -147,9 +155,11 @@ def build_universal_outcomes(
         "Y_BASELINE_ELIGIBLE_UNITS": "QUANTITY",
         "Y_BASELINE_ELIGIBLE_SHELF_SALES": "SHELF_VALUE",
         "Y_BASELINE_ELIGIBLE_RETAILER_DISC": "RETAILER_DISC",
+        "Y_BASELINE_ELIGIBLE_MANUF_COUPON": "MANUF_COUPON",
     }
     METRIC_KEYS = [
         "Y_ELIGIBLE_SALES", "Y_ELIGIBLE_UNITS", "Y_ELIGIBLE_SHELF_SALES", "Y_ELIGIBLE_RETAILER_DISC",
+        "Y_ELIGIBLE_MANUF_COUPON",
         "Y_CATEGORY_SALES",
         "Y_RIVAL_SALES", *BASELINE_KEYS, "Y_BASELINE_RIVAL_SALES",
         "Y_POST_CATEGORY_SALES", "Y_BASELINE_POST_CATEGORY_SALES",
@@ -179,9 +189,10 @@ def build_universal_outcomes(
         chunk = chunk[chunk["QUANTITY"] > 0].copy()
         chunk["COMMODITY_DESC"] = chunk["PRODUCT_ID"].map(product_commodity)
         markdown = chunk["RETAIL_DISC"].abs() + chunk["COUPON_MATCH_DISC"].abs()
-        own_brand_coupon = chunk["COUPON_DISC"].abs().where(chunk["PRODUCT_ID"].isin(own_brand_products), 0.0)
+        is_own_brand = chunk["PRODUCT_ID"].isin(own_brand_products)
         chunk["SHELF_VALUE"] = chunk["SALES_VALUE"] + markdown
-        chunk["RETAILER_DISC"] = markdown + own_brand_coupon
+        chunk["RETAILER_DISC"] = markdown + chunk["COUPON_DISC"].abs().where(is_own_brand, 0.0)
+        chunk["MANUF_COUPON"] = chunk["COUPON_DISC"].abs().where(~is_own_brand, 0.0)
 
         days = chunk.groupby("household_key")["DAY"].agg(["min", "max"])
         for hh, (first, last) in days.iterrows():
@@ -227,6 +238,7 @@ def build_universal_outcomes(
                 m["Y_ELIGIBLE_UNITS"] += g["QUANTITY"].sum()
                 m["Y_ELIGIBLE_SHELF_SALES"] += g["SHELF_VALUE"].sum()
                 m["Y_ELIGIBLE_RETAILER_DISC"] += g["RETAILER_DISC"].sum()
+                m["Y_ELIGIBLE_MANUF_COUPON"] += g["MANUF_COUPON"].sum()
             for key, mask in (("Y_CATEGORY_SALES", in_category), ("Y_RIVAL_SALES", is_rival)):
                 for hh, g in sub[in_during & mask].groupby("household_key"):
                     _init((hh, camp_id))[key] += g["SALES_VALUE"].sum()
@@ -260,19 +272,21 @@ def build_universal_outcomes(
     POST_KEYS = ["Y_POST_CATEGORY_SALES", "Y_BASELINE_POST_CATEGORY_SALES"]
     records = []
     for camp_id, b in windows.items():
-        early_start = b["START_DAY"] - 2 * pre_days
+        pre_start, early_start = b["START_DAY"] - pre_days, b["START_DAY"] - 2 * pre_days
         post_end = b["END_DAY"] + post_days[camp_id]
         post_weeks = post_days[camp_id] / 7
         fake = fake_windows[camp_id]
         for hh in sorted(first_purchase_day):
-            if not _in_panel(hh, early_start, b["END_DAY"]):
+            if not _in_panel(hh, pre_start, b["END_DAY"]):
                 continue
             metrics = dict(outcomes.get((hh, camp_id), dict.fromkeys(METRIC_KEYS, 0.0)))
             metrics.update(early_outcomes.get((hh, camp_id), dict.fromkeys(EARLY_KEYS, 0.0)))
             for key in to_campaign_scale:
                 metrics[key] *= campaign_weeks[camp_id] / pre_period_weeks
             metrics["Y_BASELINE_POST_CATEGORY_SALES"] *= post_weeks / pre_period_weeks
-            if not _in_panel(hh, early_start, post_end):
+            if not _in_panel(hh, early_start, b["END_DAY"]):
+                metrics.update(dict.fromkeys(EARLY_KEYS, np.nan))
+            if not _in_panel(hh, pre_start, post_end):
                 metrics.update(dict.fromkeys(POST_KEYS, np.nan))
 
             if _in_panel(hh, fake["pre_start"], fake["post_end"]):

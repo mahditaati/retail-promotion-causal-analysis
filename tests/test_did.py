@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 
+from promotion_analysis.bootstrap import placebo_p_value
 from promotion_analysis.did import run_campaign_did
 
 WEEKS = 6
@@ -48,3 +49,27 @@ def test_households_with_an_overlapping_campaign_are_left_out():
     assert result.loc[1, "N_TREATED"] == 399
     # household 5000 is linked only to campaign 2, which overlaps: not a control either
     assert result.loc[1, "N_CONTROL"] == 1600
+
+
+def test_a_check_leaves_out_only_the_households_it_cannot_use():
+    episodes, outcomes = synthetic(effect_per_week=2.0)
+    outcomes["Y_EARLY_BASELINE_ELIGIBLE_SALES"] = outcomes["Y_BASELINE_ELIGIBLE_SALES"]
+    outcomes.loc[outcomes["HOUSEHOLD_KEY"] == 1, "Y_EARLY_BASELINE_ELIGIBLE_SALES"] = np.nan  # not in the panel then
+    # household 0 also has campaign 2, in the window before the pre window (days 244-271) only
+    other = pd.DataFrame({"HOUSEHOLD_KEY": [0], "CAMPAIGN": 2, "START_DAY": 250, "END_DAY": 260, "DURATION_DAYS": 11})
+    episodes = pd.concat([episodes, other])
+    outcomes = pd.concat([outcomes, outcomes.assign(CAMPAIGN=2)])
+
+    lift = run_campaign_did(episodes, outcomes).set_index("CAMPAIGN")
+    assert lift.loc[1, "N_TREATED"] == 400
+    pretrend = run_campaign_did(episodes, outcomes, outcome_col="Y_BASELINE_ELIGIBLE_SALES",
+                                baseline_col="Y_EARLY_BASELINE_ELIGIBLE_SALES", days_before_start=56)
+    assert pretrend.set_index("CAMPAIGN").loc[1, "N_TREATED"] == 398
+
+
+def test_placebo_p_value_finds_an_effect_and_none_without_one():
+    rng = np.random.default_rng(0)
+    control = rng.lognormal(0, 1, 1000)
+    assert placebo_p_value(rng.lognormal(0, 1, 30) + 3.0, control, 999, rng) < 0.01
+    p_null = [placebo_p_value(rng.lognormal(0, 1, 30), control, 199, rng) for _ in range(40)]
+    assert 0.3 < np.mean(p_null) < 0.7

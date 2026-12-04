@@ -1,7 +1,6 @@
 """One row per campaign with its verdict and its totals."""
 from __future__ import annotations
 
-import math
 
 import numpy as np
 import pandas as pd
@@ -25,6 +24,10 @@ from .did import _comparison_rows
 # profit interval above 0 can come from chance alone. One that does not hold is
 # reported as "likely".
 
+# Smallest effect a campaign's comparison detects with 80% power in a two-sided
+# 5% test: (1.96 + 0.84) standard errors.
+Z_POWER = 1.959964 + 0.841621
+
 CONFIRMED_PROFIT = "CONFIRMED PROFIT"
 LIKELY_PROFIT = "LIKELY PROFIT -- not significant after Holm correction"
 CONFIRMED_LOSS = "CONFIRMED LOSS"
@@ -41,6 +44,18 @@ def holm_adjust(p_values: pd.Series) -> pd.Series:
 
 
 def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summary, margin_econ, fake_date_checks):
+    """
+    One row per campaign with a VERDICT (see the notes above), and next to it
+    how small an effect its comparison could have detected (80% power, two-sided
+    5%; Z_POWER standard errors). A campaign with no detectable lift and a
+    detectable lift of a large share of its baseline was not measured precisely
+    enough to say there is no lift; one with a small share was.
+
+      MDE_LIFT_PER_WEEK            : smallest detectable sales lift, $ per household-week
+      MDE_LIFT_SHARE_OF_BASELINE   : the same as a share of the treated households'
+                                     baseline spend on the coupon products
+      MDE_PROFIT_PER_WEEK          : smallest detectable profit, $ per household-week
+    """
     df = pooled_results[[
         "CAMPAIGN", "N_TREATED", "N_CONTROL", "IS_DIRECT_ESTIMATE", "SHRUNK_ESTIMATE_PER_WEEK",
         "PLACEBO_P_VALUE", "LIFT_DETECTED", "PRETREND_P_VALUE", "PASSES_PRETREND",
@@ -62,14 +77,11 @@ def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summa
         ["POSITIVE", "NEGATIVE", "INCONCLUSIVE"], default=None,
     )
 
-    # Two-sided p-values of the profit (normal, bootstrap SE) and Holm-adjusted
+    # Placebo p-values of the profit (bootstrap_roi_intervals) and Holm-adjusted
     # p-values of lift and profit, over the campaigns with their own estimate.
-    df = df.merge(roi_intervals[["CAMPAIGN", "PROFIT_SE_PER_WEEK"]], on="CAMPAIGN", how="left")
-    df["PROFIT_P_VALUE"] = [
-        math.erfc(abs(point / se) / math.sqrt(2)) if direct == 1 else np.nan
-        for point, se, direct in zip(df["PROFIT_PER_WEEK_POINT"], df["PROFIT_SE_PER_WEEK"], df["IS_DIRECT_ESTIMATE"])
-    ]
+    df = df.merge(roi_intervals[["CAMPAIGN", "PROFIT_SE_PER_WEEK", "PROFIT_P_VALUE"]], on="CAMPAIGN", how="left")
     direct = df["IS_DIRECT_ESTIMATE"] == 1
+    df["PROFIT_P_VALUE"] = df["PROFIT_P_VALUE"].where(direct)
     df["LIFT_P_HOLM"] = holm_adjust(df["PLACEBO_P_VALUE"].where(direct))
     df["PROFIT_P_HOLM"] = holm_adjust(df["PROFIT_P_VALUE"].where(direct))
 
@@ -102,6 +114,11 @@ def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summa
         return "INCONCLUSIVE -- CI too wide"
 
     df["VERDICT"] = df.apply(_verdict, axis=1)
+
+    lift = pooled_results.set_index("CAMPAIGN")
+    df["MDE_LIFT_PER_WEEK"] = Z_POWER * df["CAMPAIGN"].map(lift["SE_PER_WEEK"])
+    df["MDE_LIFT_SHARE_OF_BASELINE"] = df["MDE_LIFT_PER_WEEK"] / df["CAMPAIGN"].map(lift["TREATED_BASELINE_PER_WEEK"])
+    df["MDE_PROFIT_PER_WEEK"] = Z_POWER * df["PROFIT_SE_PER_WEEK"].where(direct)
     return df.sort_values("PROFIT_PER_WEEK_POINT", ascending=False, na_position="last")
 
 

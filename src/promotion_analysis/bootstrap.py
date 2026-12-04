@@ -31,12 +31,20 @@ log = logging.getLogger(__name__)
 #    a Fieller interval, the right tool for a ratio of two noisy, correlated
 #    estimates, and only where the cost is positive and distinguishable from 0:
 #    a ratio over a cost that may be 0 or negative has no meaning.
+#
+# 3. The profit's p-value comes from the same placebo test as the sales lift
+#    (run_placebo_null): the profit DiD divided by its SE, against the same
+#    ratio on fake treated groups drawn from the controls. Targeted households
+#    are few in some campaigns and their spend is skewed, so a normal
+#    approximation would be least reliable exactly where a profit is claimed.
 
 OUTCOME_ARRAYS = {
     "shelf_sales": "Y_ELIGIBLE_SHELF_SALES",
     "baseline_shelf_sales": "Y_BASELINE_ELIGIBLE_SHELF_SALES",
     "cost": "Y_ELIGIBLE_RETAILER_DISC",
     "baseline_cost": "Y_BASELINE_ELIGIBLE_RETAILER_DISC",
+    "manuf_coupon": "Y_ELIGIBLE_MANUF_COUPON",
+    "baseline_manuf_coupon": "Y_BASELINE_ELIGIBLE_MANUF_COUPON",
     "rival": "Y_RIVAL_SALES",
     "baseline_rival": "Y_BASELINE_RIVAL_SALES",
 }
@@ -84,9 +92,33 @@ def _per_week_did(treated, control, name, duration_weeks, t=slice(None), c=slice
     return (change_treated.mean() - change_control.mean()) / duration_weeks
 
 
+def _studentized_did(change_treated, change_control):
+    """Difference of means divided by its two-sample SE."""
+    se = np.sqrt(change_treated.var(ddof=1) / len(change_treated) + change_control.var(ddof=1) / len(change_control))
+    return (change_treated.mean() - change_control.mean()) / se
+
+
+def placebo_p_value(change_treated, change_control, n_draws, rng):
+    """
+    Two-sided placebo p-value of the studentized DiD, as in run_placebo_null and
+    placebo_p_values: fake treated groups of the same size (at most half the
+    pool) drawn from the control households, the estimate counted as one draw.
+    """
+    estimate = _studentized_did(change_treated, change_control)
+    n_fake_treated = min(len(change_treated), len(change_control) // 2)
+    null = np.empty(n_draws)
+    for b in range(n_draws):
+        order = rng.permutation(len(change_control))
+        null[b] = _studentized_did(change_control[order[:n_fake_treated]], change_control[order[n_fake_treated:]])
+    upper = (1 + np.sum(null >= estimate)) / (n_draws + 1)
+    lower = (1 + np.sum(null <= estimate)) / (n_draws + 1)
+    return min(1.0, 2 * min(upper, lower))
+
+
 def bootstrap_roi_intervals(
     household_arrays, duration_weeks_by_campaign, retailer_price_share,
     margin: float = 0.30, n_boot: int = 2000, seed: int = 42, ci: float = 0.95,
+    n_placebo: int = 2000, placebo_seed: int = 42,
 ):
     """
     For each campaign in household_arrays, per household-week:
@@ -108,6 +140,13 @@ def bootstrap_roi_intervals(
         positive and distinguishable from 0 (g = z^2 var(cost) / cost^2 < 1,
         i.e. cost > 1.96 SE); otherwise NaN and ROI_NOTE says why: read the
         profit.
+      - PROFIT_P_VALUE: two-sided placebo p-value of the profit (placebo_p_value,
+        n_placebo draws), the test the profit verdicts and their Holm
+        correction use.
+      - PROFIT_IF_RETAILER_FUNDED_PER_WEEK, with its bootstrap CI: the profit if
+        the retailer also paid the manufacturer coupons (the change in them
+        subtracted as well). A sensitivity for a retailer whose coupons are not
+        paid back; not used in the verdict.
       - RIVAL_MARGIN_CHANGE_PER_WEEK = rival_change*margin, where rival_change
         is the change in spend on the rest of the category (negative =
         cannibalization, positive = halo). Reported, not part of profit: it
@@ -115,6 +154,7 @@ def bootstrap_roi_intervals(
     """
     z = 1.959963985  # 95% two-sided normal critical value
     rng = np.random.default_rng(seed)
+    placebo_rng = np.random.default_rng(placebo_seed)
 
     rows = []
     for campaign, groups in household_arrays.items():
@@ -125,17 +165,28 @@ def bootstrap_roi_intervals(
 
         return_ = _per_week_did(treated, control, "shelf_sales", duration_weeks) * shelf_margin
         cost = _per_week_did(treated, control, "cost", duration_weeks)
+        manuf_coupon = _per_week_did(treated, control, "manuf_coupon", duration_weeks)
         rival_change = _per_week_did(treated, control, "rival", duration_weeks)
 
         boot_return = np.empty(n_boot)
         boot_cost = np.empty(n_boot)
+        boot_manuf_coupon = np.empty(n_boot)
         for b in range(n_boot):
             t = rng.integers(0, n_treated, size=n_treated)  # resample households, with replacement
             c = rng.integers(0, n_control, size=n_control)
             boot_return[b] = _per_week_did(treated, control, "shelf_sales", duration_weeks, t, c) * shelf_margin
             boot_cost[b] = _per_week_did(treated, control, "cost", duration_weeks, t, c)
+            boot_manuf_coupon[b] = _per_week_did(treated, control, "manuf_coupon", duration_weeks, t, c)
         boot_profit = boot_return - boot_cost
-        profit_lo, profit_hi = np.percentile(boot_profit, [(1 - ci) / 2 * 100, (1 + ci) / 2 * 100])
+        quantiles = [(1 - ci) / 2 * 100, (1 + ci) / 2 * 100]
+        profit_lo, profit_hi = np.percentile(boot_profit, quantiles)
+        funded_lo, funded_hi = np.percentile(boot_profit - boot_manuf_coupon, quantiles)
+
+        def _profit_change(group):
+            return (shelf_margin * (group["shelf_sales"] - group["baseline_shelf_sales"])
+                    - (group["cost"] - group["baseline_cost"]))
+
+        profit_p = placebo_p_value(_profit_change(treated), _profit_change(control), n_placebo, placebo_rng)
 
         var_return, var_cost = boot_return.var(ddof=1), boot_cost.var(ddof=1)
         cov = np.cov(boot_return, boot_cost, ddof=1)[0, 1]
@@ -163,11 +214,15 @@ def bootstrap_roi_intervals(
             "PROFIT_CI_LOW": profit_lo,
             "PROFIT_CI_HIGH": profit_hi,
             "PROFIT_SE_PER_WEEK": boot_profit.std(ddof=1),
+            "PROFIT_P_VALUE": profit_p,
             "DISCOUNT_COST_PER_WEEK": cost,
             "ROI_RATIO_POINT": roi,
             "ROI_FIELLER_CI_LOW": roi_lo,
             "ROI_FIELLER_CI_HIGH": roi_hi,
             "ROI_NOTE": roi_note,
+            "PROFIT_IF_RETAILER_FUNDED_PER_WEEK": return_ - cost - manuf_coupon,
+            "PROFIT_IF_RETAILER_FUNDED_CI_LOW": funded_lo,
+            "PROFIT_IF_RETAILER_FUNDED_CI_HIGH": funded_hi,
             "RIVAL_MARGIN_CHANGE_PER_WEEK": rival_change * margin,
         })
 

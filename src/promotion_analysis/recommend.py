@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .economics import margin_on_shelf
-from .leaderboard import CONFIRMED_LOSS, LIKELY_LOSS, PROFIT_VERDICTS
+from .leaderboard import CONFIRMED_LOSS, LIKELY_LOSS, PROFIT_VERDICTS, Z_POWER
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,6 @@ log = logging.getLogger(__name__)
 # be earned back even if every coupon unit were an extra purchase
 # (UNPROFITABLE_BY_DESIGN), when that depth rests on enough coupon units.
 
-Z_POWER = 1.959964 + 0.841621  # 5% two-sided test with 80% power
 MIN_COUPON_UNITS = 30          # depth from fewer redeemed units is a handful of baskets
 
 
@@ -92,10 +91,14 @@ def generate_campaign_recommendations(
     elif not promising.empty:
         recommendation = "re-test the mechanic of the campaign(s) with a lift and a profit interval above 0, with a randomized holdout"
         profile = promising[profile_cols].reset_index()
-    else:
+    elif not post_selection_summary.empty:
         recommendation = "no campaign shows a lift and a profit; test the best held-out campaign with a randomized holdout"
         best = post_selection_summary.sort_values("HELD_OUT_PROFIT_PER_WEEK", ascending=False)["CAMPAIGN"].iloc[0]
         profile = cp.loc[[best], profile_cols].reset_index()
+    else:
+        recommendation = ("no campaign shows a lift and a profit, and none can be checked on held-out households; "
+                          "no campaign to recommend")
+        profile = pd.DataFrame(columns=["CAMPAIGN", *profile_cols])
     print(f"Next campaign: {recommendation}.")
     for _, row in profile.iterrows():
         if "DIMENSION" in row:
@@ -108,10 +111,12 @@ def generate_campaign_recommendations(
 
     # ---- 4. Expected numbers (held-out half)
     n_top = len(post_selection_summary)
+    if n_top == 0:
+        print("No campaign has its own estimate on both halves of the households: no held-out expectation.")
     expected_lift = post_selection_summary["HELD_OUT_ESTIMATE_PER_WEEK"].mean()
-    expected_lift_se = np.sqrt((post_selection_summary["HELD_OUT_SE_PER_WEEK"] ** 2).sum()) / n_top
+    expected_lift_se = np.sqrt((post_selection_summary["HELD_OUT_SE_PER_WEEK"] ** 2).sum()) / max(n_top, 1)
     expected_profit = post_selection_summary["HELD_OUT_PROFIT_PER_WEEK"].mean()
-    expected_profit_se = np.sqrt((post_selection_summary["HELD_OUT_PROFIT_SE_PER_WEEK"] ** 2).sum()) / n_top
+    expected_profit_se = np.sqrt((post_selection_summary["HELD_OUT_PROFIT_SE_PER_WEEK"] ** 2).sum()) / max(n_top, 1)
     ranking_lift = post_selection_summary["RANKING_ESTIMATE_PER_WEEK_A"].mean()
     print(f"Expected: the {n_top} best campaigns picked on one half of the households, measured on the other half, "
           f"give lift {expected_lift:.3f} (SE {expected_lift_se:.3f}) and profit {expected_profit:.3f} "
@@ -140,7 +145,7 @@ def generate_campaign_recommendations(
         basis = f"{campaign_type} (1 campaign)" if len(values) == 1 else f"{campaign_type} (median of {len(values)})"
         rows.append({"BASIS": basis, "SD_PROFIT_CHANGE": values.median()})
     holdout = pd.DataFrame(rows)
-    if expected_profit <= 0:
+    if not expected_profit > 0:
         print("The held-out profit of the best campaigns is not above 0: there is no expected gain to size a test for.")
         holdout = holdout.iloc[0:0]
     effect = expected_profit
@@ -161,7 +166,7 @@ def generate_campaign_recommendations(
             for c in cp.index[cp["VERDICT"].isin([CONFIRMED_LOSS, LIKELY_LOSS])]]
     stop += [{"CAMPAIGN": c, "REASON": f"cannot be evaluated: {int(targeted[c])} targeted households, "
                                        f"{int(cp.loc[c, 'N_TREATED'])} without another campaign in the 4 weeks before or during "
-                                       f"and in the panel from 8 weeks before to the end"}
+                                       f"and in the panel from 4 weeks before to the end"}
              for c in cp.index[cp["IS_DIRECT_ESTIMATE"] == 0]]
     by_design = margin_econ[margin_econ["UNPROFITABLE_BY_DESIGN"]]
     stop += [{"CAMPAIGN": r["CAMPAIGN"], "REASON": f"retailer-paid discount cannot be earned back "

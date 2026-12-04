@@ -12,92 +12,71 @@ log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- #
-# Repurchase cycle per commodity, from unpromoted days
+# Repurchase cycle per commodity, outside the household's own campaigns
 # --------------------------------------------------------------------------- #
 #
 # The post window after a campaign must be at least as long as the products'
 # normal repurchase cycle, or purchases pulled forward would fall outside it.
-# The cycle is measured on unpromoted days only: any day inside ANY campaign's
-# window is left out (not just the household's own campaigns), since a
-# household can be exposed to promotional pricing or marketing even from
-# campaigns it is not linked to.
-def estimate_repurchase_cycles(cfg, campaign_desc, product, min_purchases=3):
+# The cycle is measured on the gaps between a household's purchases that no
+# campaign of its own overlaps. Campaigns it was not assigned to do not count:
+# their coupons did not reach it. So no campaign-free period is needed, which a
+# retailer with campaigns running all year would not have.
+def estimate_repurchase_cycles(cfg, campaign_desc, campaign_table, product, min_purchases=3):
     """
-    Streams transaction_data.csv once. For each household x commodity pair,
-    computes inter-purchase day gaps using ONLY unpromoted days -- i.e. days
-    outside every campaign's [START_DAY, END_DAY] window.
+    Streams transaction_data.csv once and collects, per household and commodity,
+    the days the household bought it. A gap between two consecutive purchase
+    days counts if no campaign the household was assigned to (campaign_table)
+    overlaps it, its two days included. A household with at least
+    min_purchases - 1 such gaps for a commodity contributes its median gap.
 
-    Uses the whole transaction history. Days outside [day_min, day_max], the
-    span from the first campaign start to the last campaign end, are
-    unpromoted by definition; days inside it go through a per-day check. In
-    this data the campaigns cover every day of that span (224 to the last day
-    of data), so the cycles come from the days before the first campaign.
+    Returns one row per commodity: n_households and the median, 75th and 90th
+    percentile (median_gap, p75_gap, p90_gap) of those households' median gaps,
+    in days.
     """
-    log.info("Estimating repurchase cycles from unpromoted transaction days")
+    log.info("Estimating repurchase cycles outside each household's own campaigns")
 
-    windows = campaign_desc[["START_DAY", "END_DAY"]].to_numpy()
-    day_min, day_max = int(campaign_desc["START_DAY"].min()), int(campaign_desc["END_DAY"].max())
-
-    def _is_promoted_day(day):
-        return np.any((windows[:, 0] <= day) & (day <= windows[:, 1]))
-
-    all_days = np.arange(day_min, day_max + 1)
-    promoted_lookup = pd.Series(
-        [_is_promoted_day(d) for d in all_days], index=all_days
-    )
-
+    windows = campaign_desc.set_index("CAMPAIGN")[["START_DAY", "END_DAY"]]
+    own_windows = {
+        hh: windows.loc[sorted(set(camps))].to_numpy()
+        for hh, camps in campaign_table.groupby("HOUSEHOLD_KEY")["CAMPAIGN"]
+    }
     product_commodity = product.set_index("PRODUCT_ID")["COMMODITY_DESC"]
-    purchase_days = {}
-    total_rows_seen = 0
-    total_unpromoted_rows = 0
 
+    parts = []
     for chunk in pd.read_csv(cfg.paths["transaction"], chunksize=cfg.transaction_chunksize):
         chunk.columns = [c.strip() for c in chunk.columns]
-        total_rows_seen += len(chunk)
-        chunk["COMMODITY_DESC"] = chunk["PRODUCT_ID"].map(product_commodity)
-        chunk = chunk.dropna(subset=["COMMODITY_DESC"])
+        chunk = chunk[chunk["QUANTITY"] > 0]
+        chunk = chunk.assign(COMMODITY_DESC=chunk["PRODUCT_ID"].map(product_commodity)).dropna(
+            subset=["COMMODITY_DESC"])
+        parts.append(chunk[["household_key", "COMMODITY_DESC", "DAY"]].drop_duplicates())
 
-        # Days inside the campaign season: check the lookup.
-        # Days outside it: unpromoted by definition, keep automatically.
-        inside_season = chunk["DAY"].between(day_min, day_max)
-        is_promoted = pd.Series(False, index=chunk.index)
-        if inside_season.any():
-            is_promoted.loc[inside_season] = promoted_lookup.reindex(
-                chunk.loc[inside_season, "DAY"]
-            ).to_numpy()
+    days = (pd.concat(parts, ignore_index=True).drop_duplicates()
+            .sort_values(["household_key", "COMMODITY_DESC", "DAY"]))
+    days["PREV_DAY"] = days.groupby(["household_key", "COMMODITY_DESC"])["DAY"].shift()
+    gaps = days.dropna(subset=["PREV_DAY"]).reset_index(drop=True)
 
-        chunk = chunk[~is_promoted]
-        total_unpromoted_rows += len(chunk)
-        if chunk.empty:
+    counted = np.ones(len(gaps), dtype=bool)
+    for hh, idx in gaps.groupby("household_key").indices.items():
+        own = own_windows.get(hh)
+        if own is None:
             continue
+        first, last = gaps["PREV_DAY"].to_numpy()[idx], gaps["DAY"].to_numpy()[idx]
+        overlaps = (own[:, 0][None, :] <= last[:, None]) & (first[:, None] <= own[:, 1][None, :])
+        counted[idx] = ~overlaps.any(axis=1)
+    gaps = gaps[counted]
+    log.info(f"Gaps between purchases outside the household's own campaigns: {counted.sum():,} of "
+             f"{len(counted):,} ({counted.mean():.1%})")
 
-        grp = chunk.groupby(["household_key", "COMMODITY_DESC"])["DAY"].apply(
-            lambda s: sorted(s.unique())
-        )
-        for (hh, commodity), days in grp.items():
-            key = (hh, commodity)
-            purchase_days.setdefault(key, [])
-            purchase_days[key].extend(days)
-
-    log.info(f"Unpromoted rows kept: {total_unpromoted_rows} / {total_rows_seen} "
-              f"({total_unpromoted_rows/total_rows_seen:.1%})")
-
-    rows = []
-    for (hh, commodity), days in purchase_days.items():
-        days = sorted(set(days))
-        if len(days) < min_purchases:
-            continue
-        gaps = np.diff(days)
-        rows.append({"COMMODITY_DESC": commodity, "HOUSEHOLD_KEY": hh, "MEDIAN_GAP_DAYS": np.median(gaps)})
-
-    gap_df = pd.DataFrame(rows)
-    if gap_df.empty:
-        log.warning("No household-commodity pairs met min_purchases threshold on unpromoted "
-                     "days -- returning empty summary. Check total_unpromoted_rows above.")
+    per_household = (gaps.assign(GAP=gaps["DAY"] - gaps["PREV_DAY"])
+                     .groupby(["COMMODITY_DESC", "household_key"])["GAP"].agg(["median", "size"]))
+    per_household = per_household[per_household["size"] >= min_purchases - 1]
+    if per_household.empty:
+        log.warning("No household has enough gaps outside its own campaigns for any commodity; "
+                    "post windows fall back to their default length.")
         return pd.DataFrame(columns=["COMMODITY_DESC", "n_households", "median_gap", "p75_gap", "p90_gap"])
 
     summary = (
-        gap_df.groupby("COMMODITY_DESC")["MEDIAN_GAP_DAYS"]
+        per_household.groupby("COMMODITY_DESC")["median"]
         .agg(n_households="count", median_gap="median",
              p75_gap=lambda s: np.percentile(s, 75),
              p90_gap=lambda s: np.percentile(s, 90))
@@ -105,7 +84,7 @@ def estimate_repurchase_cycles(cfg, campaign_desc, product, min_purchases=3):
         .sort_values("n_households", ascending=False)
     )
     log.info(f"Repurchase-cycle estimates computed for {len(summary)} commodities "
-             f"(households with >= {min_purchases} unpromoted purchases only)")
+             f"(households with >= {min_purchases - 1} gaps outside their own campaigns)")
     return summary
 
 
@@ -179,11 +158,13 @@ def dedupe_coupon_table(coupon: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_campaign_post_windows(repurchase_cycles, coupon, product,
-                                default_weeks=4, min_weeks=2, cap_weeks=16):
+                                default_weeks=4, min_weeks=2, cap_weeks=16, min_households=30):
     """
     Post-window length in weeks per campaign: the longest p75 repurchase gap
     (estimate_repurchase_cycles) among the commodities of its coupon products,
-    rounded up to whole weeks. A household that stocked up on any of them during
+    rounded up to whole weeks. Only commodities whose gap rests on at least
+    min_households households count: a percentile of a handful of households
+    is noise, and the longest one would set the window. A household that stocked up on any of them during
     the campaign has then usually had time to run out and buy again, so a dip
     from purchases pulled forward falls inside the window. default_weeks if no
     commodity of the campaign has a known gap; at least min_weeks, at most
@@ -193,7 +174,8 @@ def build_campaign_post_windows(repurchase_cycles, coupon, product,
     product_commodity = product.set_index("PRODUCT_ID")["COMMODITY_DESC"]
     elig = coupon[["CAMPAIGN", "PRODUCT_ID"]].drop_duplicates()
     elig["COMMODITY_DESC"] = elig["PRODUCT_ID"].map(product_commodity)
-    gap_lookup = repurchase_cycles.set_index("COMMODITY_DESC")["p75_gap"]
+    enough = repurchase_cycles["n_households"] >= min_households
+    gap_lookup = repurchase_cycles[enough].set_index("COMMODITY_DESC")["p75_gap"]
 
     breakdown = []
     for campaign, group in elig.groupby("CAMPAIGN"):
