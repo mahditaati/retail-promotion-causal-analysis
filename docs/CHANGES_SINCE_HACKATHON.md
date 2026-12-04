@@ -122,3 +122,4 @@ beyond chance.
 - The functions moved into a package, `src/promotion_analysis/`, with tests, including a DiD
   run on synthetic households whose effect is known (`f3a8f3e`).
 - A results page with figures, `reports/results.md` (`3cf11f3`).
+- The slides rebuilt on the corrected results, `reports/presentation.pdf` (`7b81215`).
