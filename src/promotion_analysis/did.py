@@ -267,7 +267,6 @@ def run_campaign_did(
         )
 
         if len(treated_rows) < 10 or len(control_rows) < 10:
-            log.info(f"Campaign {campaign}: too few treated/control households after exclusions, skipping direct estimate (not estimable)")
             results.append({"CAMPAIGN": campaign, "N_TREATED": len(treated_rows), "N_CONTROL": len(control_rows), "DID_ESTIMATE_PER_WEEK": np.nan, "NOTE": "insufficient sample -- not estimable"})
             continue
 
@@ -287,7 +286,12 @@ def run_campaign_did(
             "NOTE": "single campaign -- pool across campaigns before reporting",
         })
 
-    return pd.DataFrame(results)
+    results = pd.DataFrame(results)
+    not_estimable = sorted(int(c) for c in results.loc[results["DID_ESTIMATE_PER_WEEK"].isna(), "CAMPAIGN"])
+    if not_estimable:
+        log.info(f"Not estimable, fewer than 10 clean treated or control households: "
+                 f"{len(not_estimable)} campaigns {not_estimable}")
+    return results
 
 
 # --------------------------------------------------------------------------- #

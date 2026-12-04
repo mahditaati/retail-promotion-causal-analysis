@@ -6,6 +6,8 @@ import math
 import numpy as np
 import pandas as pd
 
+from .did import _comparison_rows
+
 
 # --------------------------------------------------------------------------- #
 # One leaderboard, one row per campaign
@@ -103,7 +105,7 @@ def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summa
     return df.sort_values("PROFIT_PER_WEEK_POINT", ascending=False, na_position="last")
 
 
-def add_campaign_totals(master_leaderboard, pooled_results, episodes):
+def add_campaign_totals(master_leaderboard, pooled_results, episodes, universal_outcomes):
     """
     Campaign totals: the per-week estimates times the clean treated households
     measured (N_TREATED) and the campaign's weeks in the data. The DiD
@@ -111,16 +113,32 @@ def add_campaign_totals(master_leaderboard, pooled_results, episodes):
     also had another campaign in the four weeks before or during are not
     counted (N_NOT_MEASURED), because their change mixes two campaigns.
 
+      N_TREATED_REDEEMED : how many of the households measured redeemed a coupon
+                         of the campaign (episodes' REDEEMED). Read next to the
+                         lift: a lift far larger than the redemptions can carry
+                         rests on households that did not use a coupon.
       SALES_LIFT_TOTAL : the campaign's own DiD on spend (not shrunk, like the
                          profit), with a 95% interval from its SE
       PROFIT_TOTAL     : the bootstrap profit, with its 95% interval
     """
+    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
+    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
+    campaign_windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY"]]
+    redeemers = episodes[episodes["REDEEMED"] == 1].groupby("CAMPAIGN")["HOUSEHOLD_KEY"].apply(set).to_dict()
+    n_redeemed = {}
+    for campaign in campaign_windows.index:
+        treated_rows, _ = _comparison_rows(
+            campaign, campaign_windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
+        )
+        n_redeemed[campaign] = int(treated_rows["HOUSEHOLD_KEY"].isin(redeemers.get(campaign, set())).sum())
+
     windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")["DURATION_DAYS"]
     df = master_leaderboard.merge(
         pooled_results[["CAMPAIGN", "DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK"]], on="CAMPAIGN", how="left"
     )
     df["N_TARGETED"] = df["CAMPAIGN"].map(episodes.groupby("CAMPAIGN").size())
     df["N_NOT_MEASURED"] = df["N_TARGETED"] - df["N_TREATED"]
+    df["N_TREATED_REDEEMED"] = df["CAMPAIGN"].map(n_redeemed)
     df["CAMPAIGN_WEEKS"] = df["CAMPAIGN"].map(windows) / 7
     household_weeks = (df["N_TREATED"] * df["CAMPAIGN_WEEKS"]).where(df["IS_DIRECT_ESTIMATE"] == 1)
     df["SALES_LIFT_TOTAL"] = df["DID_ESTIMATE_PER_WEEK"] * household_weeks

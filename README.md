@@ -82,8 +82,9 @@ Alternatives tried and rejected:
   depend on any estimate.
 - **Cannibalization and pulled-forward demand are reported, not counted.** We could not
   separate them from the drift between heavy and light shoppers, because the same
-  changes appear at fake dates. If a campaign did take sales from other products, its
-  profit here is too high.
+  changes appear at fake dates. Measured at the real dates, no campaign shows a fall in
+  the rest of its category beyond noise (pooled change +0.22 $ per household-week, SE
+  0.21). If a campaign did take sales from other products, its profit here is too high.
 - **Parallel trends are checked, not proven.** The pre-trend test can only show that
   treated and control households moved together before the campaign.
 - **Totals cover the households measured.** Targeted households with another campaign in

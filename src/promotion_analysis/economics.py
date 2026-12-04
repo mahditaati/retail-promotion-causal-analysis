@@ -182,6 +182,8 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
     treated and control households drift apart on the category over this horizon.
 
     Columns (per week of the window concerned, not shrunk):
+      RIVAL_CHANGE_PER_WEEK (negative = cannibalization, positive = halo),
+      RIVAL_SE_PER_WEEK: the rival DiD at the real dates, for its size
       RIVAL_FAKE_DATE_CHANGE_PER_WEEK, RIVAL_FAKE_DATE_SE, RIVAL_PASSES_FAKE_DATE
       POST_WEEKS, POST_CATEGORY_CHANGE_PER_POST_WEEK (negative = pull-forward),
       POST_SE_PER_POST_WEEK, POST_FAKE_DATE_CHANGE_PER_POST_WEEK,
@@ -210,6 +212,7 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
             continue
         duration_weeks = windows.loc[campaign, "DURATION_DAYS"] / 7.0
         post_weeks = post_days_by_campaign.get(campaign, 0) / 7
+        rival, rival_se = _did(treated_rows, control_rows, "Y_RIVAL_SALES", "Y_BASELINE_RIVAL_SALES", duration_weeks)
         rival_fake, rival_fake_se = _did(treated_rows, control_rows,
                                          "Y_FAKE_RIVAL_SALES", "Y_FAKE_BASELINE_RIVAL_SALES", duration_weeks)
         post, post_se = _did(treated_rows, control_rows,
@@ -218,6 +221,8 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
                                        "Y_FAKE_POST_CATEGORY_SALES", "Y_FAKE_BASELINE_POST_CATEGORY_SALES", post_weeks)
         rows.append({
             "CAMPAIGN": campaign,
+            "RIVAL_CHANGE_PER_WEEK": rival,
+            "RIVAL_SE_PER_WEEK": rival_se,
             "RIVAL_FAKE_DATE_CHANGE_PER_WEEK": rival_fake,
             "RIVAL_FAKE_DATE_SE": rival_fake_se,
             "POST_WEEKS": post_weeks,
@@ -228,6 +233,12 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
         })
 
     out = pd.DataFrame(rows)
+    weight = 1 / out["RIVAL_SE_PER_WEEK"] ** 2
+    pooled = (weight * out["RIVAL_CHANGE_PER_WEEK"]).sum() / weight.sum()
+    pooled_se = np.sqrt(1 / weight.sum())
+    log.info(f"Rival DiD at the real dates, pooled over campaigns: {pooled:.2f} per week "
+             f"(SE {pooled_se:.2f}); beyond 1.96 SE in "
+             f"{int((out['RIVAL_CHANGE_PER_WEEK'].abs() > 1.96 * out['RIVAL_SE_PER_WEEK']).sum())}/{len(out)} campaigns.")
     for term, estimate_col in (("RIVAL", "RIVAL_FAKE_DATE_CHANGE_PER_WEEK"),
                                ("POST", "POST_FAKE_DATE_CHANGE_PER_POST_WEEK")):
         estimate = out[estimate_col]
