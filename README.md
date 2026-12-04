@@ -7,6 +7,7 @@ dataset.
 It started as our team's entry to the POL2 Hackathon (Promotion Analysis & Optimization).
 The notebook as it was submitted is kept under the tag
 [`v0.1-hackathon-submission`](https://github.com/mahditaati/retail-promotion-causal-analysis/tree/v0.1-hackathon-submission).
+What changed since then, and why, is in [`docs/CHANGES_SINCE_HACKATHON.md`](docs/CHANGES_SINCE_HACKATHON.md).
 
 ## The question
 
@@ -49,6 +50,8 @@ The data is not included here. See [`data/README.md`](data/README.md) for where 
 ├── notebooks/
 │   └── promotion_analysis.ipynb   # full analysis
 ├── data/                          # Dunnhumby CSV files go here (not tracked)
+├── docs/
+│   └── CHANGES_SINCE_HACKATHON.md # what changed after the submission
 └── requirements.txt
 ```
 

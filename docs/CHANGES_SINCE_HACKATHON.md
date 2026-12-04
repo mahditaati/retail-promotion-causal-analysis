@@ -1,0 +1,115 @@
+# Changes since the hackathon submission
+
+The notebook as submitted is kept under the tag
+[`v0.1-hackathon-submission`](https://github.com/mahditaati/retail-promotion-causal-analysis/tree/v0.1-hackathon-submission).
+Since then the notebook has been re-run and each step checked against the data and against the
+method it was meant to apply. This file lists what was wrong, what changed and how much it moved
+the results. Commit hashes are given for each change; the commit messages have the details and
+the checks.
+
+## Headline numbers
+
+| | Submitted | Now |
+|---|---|---|
+| Campaigns with an estimate of their own | 28 of 30 | 13 of 30 |
+| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 confirmed profit, 11 no detectable lift, 1 fails the pre-trend test, 17 not estimable |
+| Campaign 18, sales lift ($ per household-week) | 15.15 | 0.08 (shrunk); its own DiD is -0.18 |
+| Campaign 13, sales lift | 10.60 | 0.06 (shrunk); its own DiD is -0.84 |
+| Campaign 8, sales lift | 7.26 | 0.06 (shrunk); its own DiD is -0.46 |
+
+The large lifts of the submission came from overlapping campaigns, from comparing unlike
+quantities and from the choice of control households, not from the campaigns. With those fixed,
+one campaign out of thirteen shows a lift and a profit beyond chance, and none shows a loss beyond
+chance.
+
+## Baseline and estimation
+
+- **The DiD compared unlike quantities.** Spend during the campaign was spend on the coupon
+  products; the baseline before it was spend on the whole basket. Both now measure spend on the
+  coupon products, as a weekly rate scaled to the same length. Campaign 18: 8.30 to 1.32.
+  (`8a6e54e`)
+- **Treated households included overlaps.** A household counted as free of overlapping campaigns
+  if any one of its campaigns was free of overlap, not this one. Campaign 18: treated households
+  1,017 to 501, lift 15.15 to 8.30. (`8a7ab15`)
+- **Matching on past spend made lifts out of regression to the mean.** Controls matched on a high
+  pre-period spend fell back afterwards, and the fall showed up as a lift (campaign 13: 4.38 with
+  matching, -0.72 without). Treated households differ from the others in level but move in
+  parallel before the campaigns, which is what a DiD needs, so the comparison is now against all
+  clean control households, without matching. (`a5f6466`)
+- **Other campaigns in the baseline window.** Households with another campaign of their own in
+  the four weeks before the start are now left out of both groups, as those with one during it
+  already were. Campaigns with an estimate of their own: 21 to 14. (`41a67f5`)
+- **Samples depended on shopping after the campaign.** A household was compared if it shopped at
+  all in the post window, and households that had left the panel were kept as zero spend. Now the
+  sample is the households in the panel over the weeks compared, whatever they bought. (`27f3ddd`)
+- **A campaign window ran past the data.** Campaign 24 is listed until day 719; transactions end
+  on day 711. Windows are cut at the last day of data. (`76ea30a`)
+- **Estimates from two to nine households.** A fallback estimated small campaigns from a handful of
+  matched households, and a doubly robust estimate had its own treated set with no overlap filter;
+  neither was used in the results. Both were removed, and campaigns with fewer than 10 clean
+  treated or control households are reported as not estimable. (`a6825e5`)
+- Added a robustness check: the same DiD adjusted for each household's earlier spend level, in
+  case heavy and light shoppers trend differently. It agrees with the plain DiD (correlation
+  0.996). (`36a5d02`)
+
+## Checks
+
+- **The placebo verdict was inverted.** A campaign was labelled reliable when its estimate sat
+  inside the placebo distribution, which means the comparison measured nothing. The placebo is now
+  a significance test, and a separate pre-trend test reruns the design with a fake start date four
+  weeks earlier. (`3b751f0`)
+- **The placebo null was too narrow.** Fake treated groups drawn from control households carry
+  only the controls' spread; targeted households vary more. The test now compares estimate / SE,
+  over 2,000 draws per campaign. Campaigns with a detected lift: five to one. (`44ad3be`)
+- **The winner's-curse check compared type averages.** The held-out half re-estimated each winner
+  with shrinkage that often returned its campaign type's mean. Each winner is now re-estimated on
+  its own held-out households. (`7bcb07f`)
+
+## Cannibalization and pulled-forward demand
+
+- **The cannibalization cost had the wrong sign** (a rise in other products of the category was
+  charged as a cost), and neither it nor the post-window term had a baseline. Both are now DiDs
+  with their own baselines, and the post-window chart shows treated against control households
+  instead of all households together. (`76ea30a`)
+- **Both terms drift at fake dates.** Rerun at dates before the campaign, when nothing ran, they
+  move about as much as after the real start, or more: heavy and light shoppers drift apart on the
+  category over a few months. They are reported with that check and not added to profit: the
+  post-window term from `76ea30a`, the rest-of-category term from `266caf3`.
+- The post window was lengthened by a "discount depth proxy" that was really the number of
+  products a campaign covered; it is now set by the products' repurchase cycle only (`7f4c55d`).
+  Commodity labels that are not product groups (a placeholder, unknown and coupon entries) are no
+  longer used as categories (`33f5c3f`).
+
+## Cost and profit
+
+- **The discount was charged on extra units only**, through a units lift that subtracted dollars
+  from units. The cost now covers every discounted unit, measured as a DiD on the discounts
+  households received. (`941a93d`)
+- **Manufacturer coupons were charged to the retailer.** The dataset's `SALES_VALUE` is what the
+  retailer receives, and manufacturers pay their coupons back. The cost is now the discounts the
+  retailer pays itself (loyalty discount, its match on coupons, coupons on its own brand), and the
+  margin is applied at shelf price. (`ed436d8`)
+- **Two profits and two ROIs.** One table showed a profit built from separately shrunk parts,
+  another the bootstrap profit; the ROI point was profit / cost while its interval was for
+  return / cost. There is now one profit, and ROI is given only where the retailer's cost is
+  clearly above zero, with its interval on the same ratio. (`65e0e52`)
+- A price-recovery step filled prices across products and fed only reported columns; it was
+  removed, since shelf price follows from the discounts recorded on each purchase. (`75c6e92`)
+
+## Recommendation
+
+- **The recommended segment was the best of losing segments**, and the same segment was also on
+  the stop list. Patterns are now pooled over the campaigns that pass the pre-trend test, with a test of
+  whether the segments differ at all; none do. The recommendation is a randomized test of the one
+  campaign with a confirmed profit, with expected numbers from the held-out half and a holdout
+  sized from the data. (`94ef1b5`)
+
+## Running and code
+
+- Paths resolve from the repository root; outputs folder created before use (`16e3501`).
+- A deprecated argument printed 6,000 warnings into the notebook (`fd09ed8`).
+- One function builds the treated and control groups for the estimate, the checks and the
+  bootstrap, instead of separate copies (`ec1655e`).
+- Dead code, repeated work and stale comments removed; the outcome table is built once
+  (`0ef0195`, `75c6e92`). Campaigns without a profit no longer get a profit sign (`51b96e8`).
+- Markdown narrative added (`ba7f58a`).
