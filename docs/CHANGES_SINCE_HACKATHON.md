@@ -12,7 +12,7 @@ the checks.
 | | Submitted | Now |
 |---|---|---|
 | Campaigns with an estimate of their own | 28 of 30 | 13 of 30 |
-| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 likely profit (not significant after Holm correction), 11 no detectable lift, 1 fails the pre-trend test, 17 not estimable |
+| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 confirmed profit (on 16 households), 11 no detectable lift, 1 fails the pre-trend test, 17 not estimable |
 | Campaign 18, sales lift ($ per household-week) | 15.15 | 0.08 (shrunk); its own DiD is -0.18 |
 | Campaign 13, sales lift | 10.60 | 0.06 (shrunk); its own DiD is -0.84 |
 | Campaign 8, sales lift | 7.26 | 0.06 (shrunk); its own DiD is -0.46 |
@@ -75,6 +75,13 @@ beyond chance.
 - **A single interval above 0 was called confirmed.** With thirteen campaigns tested, one
   can clear 0 by chance. A profit or loss is now confirmed only after a Holm correction, and
   called likely otherwise; campaign 19 becomes a likely profit. (`6d7bae4`)
+- **Lift and profit were tested differently.** The lift had the placebo test, the profit a normal
+  approximation with the bootstrap SE, which is weakest in campaigns with few, skewed households.
+  Both now use the placebo test. Campaign 19's lift and profit agree (Holm p 0.013), and it
+  becomes a confirmed profit, on 16 households of which 7 bought the products. (`b8016d7`)
+- **"No detectable lift" did not say how much could be detected.** Each verdict now has the
+  smallest lift and profit its comparison detects with 80% power; in 8 of 13 campaigns that lift
+  is half the baseline spend or more. (`b8016d7`)
 
 ## Cannibalization and pulled-forward demand
 
@@ -90,6 +97,12 @@ beyond chance.
   products a campaign covered; it is now set by the products' repurchase cycle only (`7f4c55d`).
   Commodity labels that are not product groups (a placeholder, unknown and coupon entries) are no
   longer used as categories (`33f5c3f`).
+- **The repurchase cycle needed a campaign-free period.** It was measured on days outside every
+  campaign, which here meant the first 223 days only and favoured frequent buyers. It now uses
+  the gaps that none of the household's own campaigns overlaps, over the whole history, and a
+  commodity counts only with 30 households or more (3 households had set two campaigns' post
+  windows). Post windows go from 5-10 to 7-16 weeks; both terms still move more at fake dates
+  than at the real ones. (`b8016d7`)
 
 ## Cost and profit
 
@@ -99,7 +112,8 @@ beyond chance.
 - **Manufacturer coupons were charged to the retailer.** The dataset's `SALES_VALUE` is what the
   retailer receives, and manufacturers pay their coupons back. The cost is now the discounts the
   retailer pays itself (loyalty discount, its match on coupons, coupons on its own brand), and the
-  margin is applied at shelf price. (`ed436d8`)
+  margin is applied at shelf price. (`ed436d8`) The profit if the retailer paid the manufacturer
+  coupons too is shown next to it, as a sensitivity (`b8016d7`).
 - **Two profits and two ROIs.** One table showed a profit built from separately shrunk parts,
   another the bootstrap profit; the ROI point was profit / cost while its interval was for
   return / cost. There is now one profit, and ROI is given only where the retailer's cost is
