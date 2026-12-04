@@ -85,7 +85,8 @@ def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leade
 
     base = master_leaderboard[[
         "CAMPAIGN", "N_TREATED", "IS_DIRECT_ESTIMATE", "PLACEBO_P_VALUE", "LIFT_DETECTED", "PASSES_PRETREND",
-        "PROFIT_PER_WEEK_POINT", "PROFIT_CI_LOW", "PROFIT_CI_HIGH", "VERDICT",
+        "PROFIT_PER_WEEK_POINT", "PROFIT_CI_LOW", "PROFIT_CI_HIGH", "PROFIT_P_VALUE", "LIFT_P_HOLM",
+        "PROFIT_P_HOLM", "VERDICT",
     ]].merge(pooled_results[["CAMPAIGN", "DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK"]], on="CAMPAIGN", how="left")
     base = base.merge(roi_intervals[["CAMPAIGN", "PROFIT_SE_PER_WEEK"]], on="CAMPAIGN", how="left")
     base = base.merge(

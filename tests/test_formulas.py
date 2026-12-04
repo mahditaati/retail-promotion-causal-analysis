@@ -5,7 +5,8 @@ import pytest
 
 from promotion_analysis.economics import margin_on_shelf
 from promotion_analysis.patterns import chi2_sf, cochran_q, inverse_variance_pool
-from promotion_analysis.recommend import Z_POWER, holdout_households, holm_adjust
+from promotion_analysis.leaderboard import holm_adjust
+from promotion_analysis.recommend import Z_POWER, holdout_households
 
 
 @pytest.mark.parametrize("x, df", [(3.841459, 1), (5.991465, 2), (7.814728, 3), (9.487729, 4)])

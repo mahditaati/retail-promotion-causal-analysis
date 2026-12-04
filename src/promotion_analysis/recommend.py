@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import logging
-import math
 
 import numpy as np
 import pandas as pd
 
 from .economics import margin_on_shelf
+from .leaderboard import CONFIRMED_LOSS, LIKELY_LOSS, PROFIT_VERDICTS
 
 log = logging.getLogger("campaign_pipeline")
 
@@ -21,16 +21,17 @@ log = logging.getLogger("campaign_pipeline")
 #   - A segment is recommended only if its dimension separates the segments
 #     (pattern_tests, P_PROFIT < 0.05) and its pooled profit interval is above 0.
 #   - Otherwise the next campaign is a randomized test of the mechanic of the
-#     campaign(s) with a confirmed profit, not a roll-out: with this many
-#     campaigns tested, one profit interval above 0 can be chance, so each
-#     confirmed campaign is shown with Holm-corrected p-values.
+#     campaign(s) with a lift and a profit interval above 0 (verdict confirmed
+#     or likely profit), not a roll-out: with this many campaigns tested, one
+#     profit interval above 0 can be chance, so each is shown with its
+#     Holm-corrected p-values.
 #   - Expected numbers come from the post-selection half B: households that
 #     played no part in picking the best campaigns. A campaign's own estimate
 #     overstates what picking it again delivers (winner's curse).
 #   - The holdout is sized on the per-household weekly profit change of the
 #     campaign to be tested, to detect the expected profit (80% power, 5%
 #     two-sided, 20% of the targeted households held out at random).
-# Stop list: confirmed losses; campaigns that cannot be evaluated because too
+# Stop list: confirmed and likely losses; campaigns that cannot be evaluated because too
 # few of their targeted households are left to compare, mostly because the others
 # had another campaign in the four weeks before or during (_comparison_rows); and campaigns whose retailer-paid coupon discount cannot
 # be earned back even if every coupon unit were an extra purchase
@@ -38,14 +39,6 @@ log = logging.getLogger("campaign_pipeline")
 
 Z_POWER = 1.959964 + 0.841621  # 5% two-sided test with 80% power
 MIN_COUPON_UNITS = 30          # depth from fewer redeemed units is a handful of baskets
-
-
-def holm_adjust(p_values: pd.Series) -> pd.Series:
-    """Holm step-down adjusted p-values (family = the series passed)."""
-    p = p_values.dropna().sort_values()
-    n = len(p)
-    adjusted = np.maximum.accumulate([min(1.0, (n - i) * value) for i, value in enumerate(p)])
-    return pd.Series(adjusted, index=p.index).reindex(p_values.index)
 
 
 def holdout_households(sd_change, effect, holdout_share):
@@ -60,21 +53,18 @@ def generate_campaign_recommendations(
     log.info("Generating next-campaign recommendation, holdout design and stop list...")
     cp = campaign_level_patterns.set_index("CAMPAIGN")
     tested = cp[cp["IS_DIRECT_ESTIMATE"] == 1].copy()
-    tested["PROFIT_P_VALUE"] = [
-        math.erfc(abs(point / se) / math.sqrt(2)) for point, se in zip(tested["PROFIT_PER_WEEK_POINT"], tested["PROFIT_SE_PER_WEEK"])
-    ]
-    tested["LIFT_P_HOLM"] = holm_adjust(tested["PLACEBO_P_VALUE"])
-    tested["PROFIT_P_HOLM"] = holm_adjust(tested["PROFIT_P_VALUE"])
-    confirmed = tested[tested["VERDICT"] == "CONFIRMED PROFIT"]
+    promising = tested[tested["VERDICT"].isin(PROFIT_VERDICTS)]
+    n_confirmed = int((promising["PROFIT_P_HOLM"] < 0.05).sum())
 
     # ---- 1. Headline
     print("=" * 78)
-    print(f"{len(confirmed)} of {len(tested)} campaigns with their own estimate have a confirmed profit "
-          f"({len(cp)} campaigns in all, {len(cp) - len(tested)} not estimable).")
+    print(f"{len(promising)} of {len(tested)} campaigns with their own estimate show a lift and a profit interval "
+          f"above 0; {n_confirmed} of them stay significant after Holm correction over the {len(tested)} campaigns "
+          f"tested ({len(cp)} in all, {len(cp) - len(tested)} not estimable).")
     print(f"By chance alone about {0.025 * len(tested):.1f} of {len(tested)} would show a profit interval above 0.")
-    for campaign, row in confirmed.iterrows():
+    for campaign, row in promising.iterrows():
         print(f"- Campaign {campaign} ({row['CAMPAIGN_TYPE']}, {row['DOMINANT_DEPARTMENT']}, "
-              f"{int(row['N_TREATED'])} targeted households): profit {row['PROFIT_PER_WEEK_POINT']:.3f} $/household-week "
+              f"{int(row['N_TREATED'])} clean treated households measured): profit {row['PROFIT_PER_WEEK_POINT']:.3f} $/household-week "
               f"(95% CI {row['PROFIT_CI_LOW']:.3f} to {row['PROFIT_CI_HIGH']:.3f}); lift p {row['PLACEBO_P_VALUE']:.3f} "
               f"(Holm {row['LIFT_P_HOLM']:.3f}), profit p {row['PROFIT_P_VALUE']:.3f} (Holm {row['PROFIT_P_HOLM']:.3f}).")
     print(f"Gross margin assumed {margin:.0%} of what the retailer takes in; it is not in the data.")
@@ -99,11 +89,11 @@ def generate_campaign_recommendations(
     if not supported.empty:
         recommendation = "run the supported segment(s)"
         profile = supported.copy()
-    elif not confirmed.empty:
-        recommendation = "re-test the mechanic of the confirmed campaign(s) with a randomized holdout"
-        profile = confirmed[profile_cols].reset_index()
+    elif not promising.empty:
+        recommendation = "re-test the mechanic of the campaign(s) with a lift and a profit interval above 0, with a randomized holdout"
+        profile = promising[profile_cols].reset_index()
     else:
-        recommendation = "nothing is confirmed; test the best held-out campaign with a randomized holdout"
+        recommendation = "no campaign shows a lift and a profit; test the best held-out campaign with a randomized holdout"
         best = post_selection_summary.sort_values("HELD_OUT_PROFIT_PER_WEEK", ascending=False)["CAMPAIGN"].iloc[0]
         profile = cp.loc[[best], profile_cols].reset_index()
     print(f"Next campaign: {recommendation}.")
@@ -126,7 +116,7 @@ def generate_campaign_recommendations(
     print(f"Expected: the {n_top} best campaigns picked on one half of the households, measured on the other half, "
           f"give lift {expected_lift:.3f} (SE {expected_lift_se:.3f}) and profit {expected_profit:.3f} "
           f"(SE {expected_profit_se:.3f}) $/household-week; the ranking promised lift {ranking_lift:.3f}.")
-    for campaign, row in confirmed.iterrows():
+    for campaign, row in promising.iterrows():
         print(f"Campaign {campaign} is chosen for its own estimate ({row['PROFIT_PER_WEEK_POINT']:.3f}); a campaign chosen "
               f"for a high estimate tends to do less on a new run.")
         if campaign not in set(post_selection_summary["CAMPAIGN"]):
@@ -166,7 +156,9 @@ def generate_campaign_recommendations(
 
     # ---- 6. Stop list
     targeted = episodes.groupby("CAMPAIGN").size()
-    stop = [{"CAMPAIGN": c, "REASON": "confirmed loss"} for c in cp.index[cp["VERDICT"] == "CONFIRMED LOSS"]]
+    stop = [{"CAMPAIGN": c, "REASON": "confirmed loss" if cp.loc[c, "VERDICT"] == CONFIRMED_LOSS
+             else "likely loss (not significant after Holm correction)"}
+            for c in cp.index[cp["VERDICT"].isin([CONFIRMED_LOSS, LIKELY_LOSS])]]
     stop += [{"CAMPAIGN": c, "REASON": f"cannot be evaluated: {int(targeted[c])} targeted households, "
                                        f"{int(cp.loc[c, 'N_TREATED'])} without another campaign in the 4 weeks before or during "
                                        f"and in the panel from 8 weeks before to the end"}
@@ -178,7 +170,8 @@ def generate_campaign_recommendations(
     stop_list = pd.DataFrame(stop, columns=["CAMPAIGN", "REASON"])
     too_few = by_design[by_design["N_COUPON_UNITS"] < MIN_COUPON_UNITS]
     print("=" * 78)
-    print(f"Stop: {int((stop_list['REASON'] == 'confirmed loss').sum())} confirmed losses; "
+    print(f"Stop: {int((stop_list['REASON'] == 'confirmed loss').sum())} confirmed and "
+          f"{int(stop_list['REASON'].str.startswith('likely loss').sum())} likely losses; "
           f"{int((cp['IS_DIRECT_ESTIMATE'] == 0).sum())} of {len(cp)} campaigns cannot be evaluated because most of "
           f"their targeted households also had another campaign -- stop overlapping campaigns on the same households.")
     if not too_few.empty:

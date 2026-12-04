@@ -1,5 +1,7 @@
-"""One row per campaign with its verdict."""
+"""One row per campaign with its verdict and its totals."""
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pandas as pd
@@ -15,6 +17,26 @@ import pandas as pd
 # DiD's fake-date check, in one table with a VERDICT per campaign. A large sales
 # lift that fails the profit, pre-trend, placebo or held-out check is not
 # reported as a win.
+#
+# A profit or loss is "confirmed" only if it holds after a Holm correction over
+# the campaigns with their own estimate: with a dozen campaigns tested, one
+# profit interval above 0 can come from chance alone. One that does not hold is
+# reported as "likely".
+
+CONFIRMED_PROFIT = "CONFIRMED PROFIT"
+LIKELY_PROFIT = "LIKELY PROFIT -- not significant after Holm correction"
+CONFIRMED_LOSS = "CONFIRMED LOSS"
+LIKELY_LOSS = "LIKELY LOSS -- not significant after Holm correction"
+PROFIT_VERDICTS = (CONFIRMED_PROFIT, LIKELY_PROFIT)
+
+
+def holm_adjust(p_values: pd.Series) -> pd.Series:
+    """Holm step-down adjusted p-values (family = the series passed)."""
+    p = p_values.dropna().sort_values()
+    n = len(p)
+    adjusted = np.maximum.accumulate([min(1.0, (n - i) * value) for i, value in enumerate(p)])
+    return pd.Series(adjusted, index=p.index).reindex(p_values.index)
+
 
 def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summary, margin_econ, fake_date_checks):
     df = pooled_results[[
@@ -38,6 +60,17 @@ def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summa
         ["POSITIVE", "NEGATIVE", "INCONCLUSIVE"], default=None,
     )
 
+    # Two-sided p-values of the profit (normal, bootstrap SE) and Holm-adjusted
+    # p-values of lift and profit, over the campaigns with their own estimate.
+    df = df.merge(roi_intervals[["CAMPAIGN", "PROFIT_SE_PER_WEEK"]], on="CAMPAIGN", how="left")
+    df["PROFIT_P_VALUE"] = [
+        math.erfc(abs(point / se) / math.sqrt(2)) if direct == 1 else np.nan
+        for point, se, direct in zip(df["PROFIT_PER_WEEK_POINT"], df["PROFIT_SE_PER_WEEK"], df["IS_DIRECT_ESTIMATE"])
+    ]
+    direct = df["IS_DIRECT_ESTIMATE"] == 1
+    df["LIFT_P_HOLM"] = holm_adjust(df["PLACEBO_P_VALUE"].where(direct))
+    df["PROFIT_P_HOLM"] = holm_adjust(df["PROFIT_P_VALUE"].where(direct))
+
     post_sel = post_selection_summary[[
         "CAMPAIGN", "HELD_OUT_ESTIMATE_PER_WEEK", "WINNERS_CURSE_GAP",
     ]].rename(columns={"HELD_OUT_ESTIMATE_PER_WEEK": "POST_SELECTION_UNBIASED_SALES_LIFT"})
@@ -57,13 +90,44 @@ def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summa
             return "FALSE POSITIVE -- winner's curse (fails on held-out half)"
         if pd.notna(row["PASSES_PRETREND"]) and not row["PASSES_PRETREND"]:
             return "UNRELIABLE -- fails pre-trend test"
+        holds = row["PROFIT_P_HOLM"] < 0.05
         if row["PROFIT_SIGN"] == "NEGATIVE":
-            return "CONFIRMED LOSS"
+            return CONFIRMED_LOSS if holds else LIKELY_LOSS
         if row["PROFIT_SIGN"] == "POSITIVE" and pd.notna(row["LIFT_DETECTED"]) and row["LIFT_DETECTED"]:
-            return "CONFIRMED PROFIT"
+            return CONFIRMED_PROFIT if holds else LIKELY_PROFIT
         if pd.notna(row["LIFT_DETECTED"]) and not row["LIFT_DETECTED"]:
             return "NO DETECTABLE LIFT -- inside placebo null"
         return "INCONCLUSIVE -- CI too wide"
 
     df["VERDICT"] = df.apply(_verdict, axis=1)
     return df.sort_values("PROFIT_PER_WEEK_POINT", ascending=False, na_position="last")
+
+
+def add_campaign_totals(master_leaderboard, pooled_results, episodes):
+    """
+    Campaign totals: the per-week estimates times the clean treated households
+    measured (N_TREATED) and the campaign's weeks in the data. The DiD
+    identifies the effect on those households only; targeted households that
+    also had another campaign in the four weeks before or during are not
+    counted (N_NOT_MEASURED), because their change mixes two campaigns.
+
+      SALES_LIFT_TOTAL : the campaign's own DiD on spend (not shrunk, like the
+                         profit), with a 95% interval from its SE
+      PROFIT_TOTAL     : the bootstrap profit, with its 95% interval
+    """
+    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")["DURATION_DAYS"]
+    df = master_leaderboard.merge(
+        pooled_results[["CAMPAIGN", "DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK"]], on="CAMPAIGN", how="left"
+    )
+    df["N_TARGETED"] = df["CAMPAIGN"].map(episodes.groupby("CAMPAIGN").size())
+    df["N_NOT_MEASURED"] = df["N_TARGETED"] - df["N_TREATED"]
+    df["CAMPAIGN_WEEKS"] = df["CAMPAIGN"].map(windows) / 7
+    household_weeks = (df["N_TREATED"] * df["CAMPAIGN_WEEKS"]).where(df["IS_DIRECT_ESTIMATE"] == 1)
+    df["SALES_LIFT_TOTAL"] = df["DID_ESTIMATE_PER_WEEK"] * household_weeks
+    df["SALES_LIFT_TOTAL_CI_LOW"] = (df["DID_ESTIMATE_PER_WEEK"] - 1.96 * df["SE_PER_WEEK"]) * household_weeks
+    df["SALES_LIFT_TOTAL_CI_HIGH"] = (df["DID_ESTIMATE_PER_WEEK"] + 1.96 * df["SE_PER_WEEK"]) * household_weeks
+    df["PROFIT_TOTAL"] = df["PROFIT_PER_WEEK_POINT"] * household_weeks
+    df["PROFIT_TOTAL_CI_LOW"] = df["PROFIT_CI_LOW"] * household_weeks
+    df["PROFIT_TOTAL_CI_HIGH"] = df["PROFIT_CI_HIGH"] * household_weeks
+    return df.drop(columns=["DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK"])
+

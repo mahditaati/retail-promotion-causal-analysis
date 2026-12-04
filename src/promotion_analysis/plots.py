@@ -27,7 +27,9 @@ from .did import _comparison_rows
 
 VERDICT_COLORS = {
     "CONFIRMED PROFIT": "#2ca02c",
+    "LIKELY PROFIT -- not significant after Holm correction": "#98df8a",
     "CONFIRMED LOSS": "#d62728",
+    "LIKELY LOSS -- not significant after Holm correction": "#ff9896",
     "INCONCLUSIVE -- CI too wide": "#7f7f7f",
     "NO DETECTABLE LIFT -- inside placebo null": "#9467bd",
     "UNRELIABLE -- fails pre-trend test": "#bcbd22",
