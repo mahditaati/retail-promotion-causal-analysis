@@ -5,8 +5,10 @@ and checks.
   - Treatment is CAMPAIGN ASSIGNMENT (campaign_table.csv), never redemption.
   - coupon.csv is deduplicated on (CAMPAIGN, COUPON_UPC, PRODUCT_ID) before
     eligible products are counted (dedupe_coupon_table).
-  - A household with another of its own campaigns in the pre window or the
-    campaign window is left out of that campaign's comparison (_comparison_rows).
+  - A household with another of its own campaigns in a window a comparison
+    uses is left out of that comparison (_comparison_rows): the pre window and
+    the campaign window for the sales lift, and also the earlier or later
+    windows a check uses, for that check.
   - Effects are per household-week, not campaign totals, because campaign
     duration ranges 33-162 days.
 """
@@ -183,16 +185,20 @@ def audit_transactions(cfg: Config) -> dict:
 
 def _comparison_rows(
     campaign, windows, episodes, uo, linked_campaigns_by_hh, never_linked_hh,
-    pre_days: int = 7 * Config.pre_period_weeks,
+    days_before_start: int = 7 * Config.pre_period_weeks,
+    days_after_end: int = 0,
 ):
     """
-    Treated and control rows of one campaign, as used by every DiD estimate.
+    Treated and control rows of one campaign for a comparison over the span from
+    days_before_start before the campaign's start to days_after_end after its end.
 
-    The comparison covers the pre window (pre_days before the start, where the
-    baseline is measured) and the campaign window. A household with another of its
-    own campaigns anywhere in that span is left out of both groups: its change from
-    baseline to campaign would mix this campaign's effect with the other one's
-    (the DiD can't separate overlapping treatments).
+    The defaults are the span of the sales lift: the pre window, where the
+    baseline is measured, and the campaign window. A check that also uses earlier
+    or later windows passes a longer span. A household with another of its own
+    campaigns anywhere in the span is left out of both groups: its change between
+    those windows would mix this campaign's effect with the other one's (the DiD
+    can't separate overlapping treatments). Outside the span other campaigns do
+    not matter, so each comparison keeps every household it can.
 
       Treated  = households assigned to this campaign and to no other campaign
                  whose window overlaps the span.
@@ -203,11 +209,11 @@ def _comparison_rows(
                  identical period.
     """
     c_start, c_end = windows.loc[campaign, ["START_DAY", "END_DAY"]]
-    span_start = c_start - pre_days
+    span_start, span_end = c_start - days_before_start, c_end + days_after_end
 
     overlapping_campaigns = {
         other for other in windows.index
-        if other != campaign and span_start <= windows.loc[other, "END_DAY"] and windows.loc[other, "START_DAY"] <= c_end
+        if other != campaign and span_start <= windows.loc[other, "END_DAY"] and windows.loc[other, "START_DAY"] <= span_end
     }
     treated_hh = {
         hh for hh in episodes.loc[episodes["CAMPAIGN"] == campaign, "HOUSEHOLD_KEY"]
@@ -231,10 +237,12 @@ def run_campaign_did(
     universal_outcomes: pd.DataFrame,
     outcome_col: str = "Y_ELIGIBLE_SALES",
     baseline_col: str = "Y_BASELINE_ELIGIBLE_SALES",
+    days_before_start: int = 7 * Config.pre_period_weeks,
 ) -> pd.DataFrame:
     """
     For each campaign:
-      1. Treated and control households from _comparison_rows.
+      1. Treated and control households from _comparison_rows, clean from
+         days_before_start before the start to the end of the campaign.
       2. DiD estimate = mean change of the treated households - mean change of the
          control households, where change = outcome_col - baseline_col, per week.
          baseline_col must hold the same outcome measured before the campaign, on
@@ -263,7 +271,8 @@ def run_campaign_did(
     for campaign in windows.index:
         duration_weeks = max(windows.loc[campaign, "DURATION_DAYS"] / 7.0, 1e-9)
         treated_rows, control_rows = _comparison_rows(
-            campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
+            campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
+            days_before_start,
         )
 
         if len(treated_rows) < 10 or len(control_rows) < 10:
@@ -289,7 +298,7 @@ def run_campaign_did(
     results = pd.DataFrame(results)
     not_estimable = sorted(int(c) for c in results.loc[results["DID_ESTIMATE_PER_WEEK"].isna(), "CAMPAIGN"])
     if not_estimable:
-        log.info(f"Not estimable, fewer than 10 clean treated or control households: "
+        log.info(f"No estimate, fewer than 10 clean treated or control households: "
                  f"{len(not_estimable)} campaigns {not_estimable}")
     return results
 
@@ -391,12 +400,14 @@ def run_placebo_null(
     baseline_col: str = "Y_BASELINE_ELIGIBLE_SALES",
     n_draws_per_campaign: int = 2000,
     seed: int = 42,
+    days_before_start: int = 7 * Config.pre_period_weeks,
 ) -> pd.DataFrame:
     """
     Where run_campaign_did's estimate sits when nothing happened.
 
     For each campaign with a direct estimate, households are drawn at random from
-    that campaign's own control pool and labelled treated (as many as the real
+    that campaign's own control pool (_comparison_rows over the same span as the
+    estimate it tests: days_before_start) and labelled treated (as many as the real
     treated group, at most half the pool); the rest of the pool are the controls.
     The same DiD is run on these fake groups, with the same columns, and divided
     by its own two-sample SE. Repeating this gives the spread of that ratio when
@@ -421,7 +432,8 @@ def run_placebo_null(
     for campaign in windows.index:
         duration_weeks = max(windows.loc[campaign, "DURATION_DAYS"] / 7.0, 1e-9)
         treated_rows, control_rows = _comparison_rows(
-            campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
+            campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
+            days_before_start,
         )
         if len(treated_rows) < 10 or len(control_rows) < 10:
             continue  # no direct estimate to test
@@ -488,7 +500,10 @@ def run_level_adjusted_did(
     SE: treated sampling variance plus the variance of the fitted line at the
     treated mean level (heteroskedasticity-robust, HC1). A robustness check,
     not a replacement: it has no pre-trend test of its own, because the window
-    that test would use is the one the level comes from.
+    that test would use is the one the level comes from. It runs on the same
+    households as run_campaign_did, so the two can be read side by side: the
+    level is a covariate, not a change, and another campaign in its window would
+    only blur it, on treated and control households alike.
 
     Returns one row per campaign with a direct estimate: CAMPAIGN,
     ADJUSTED_DID_PER_WEEK, ADJUSTED_SE_PER_WEEK.
@@ -538,7 +553,10 @@ def add_reliability_checks(pooled_results, did_results, episodes, universal_outc
         the pre window plays the campaign window and the window before it plays
         the baseline. Nothing was launched then, so an estimate outside its own
         placebo null means treated and control households were already moving
-        apart, and the real estimate is not reliable whatever its sign.
+        apart, and the real estimate is not reliable whatever its sign. It runs
+        on the households of the real estimate that also had no other campaign
+        of their own in that earlier window; with fewer than 10 of them on
+        either side the campaign is not tested (NaN), and its estimate stands.
       Robustness -- ADJUSTED_DID_PER_WEEK, ADJUSTED_SE_PER_WEEK. The same DiD
         adjusted for the households' spend level (run_level_adjusted_did); next
         to DID_ESTIMATE_PER_WEEK it shows whether level-dependent trends move
@@ -556,6 +574,7 @@ def add_reliability_checks(pooled_results, did_results, episodes, universal_outc
     pretrend_cols = {
         "outcome_col": "Y_BASELINE_ELIGIBLE_SALES",
         "baseline_col": "Y_EARLY_BASELINE_ELIGIBLE_SALES",
+        "days_before_start": 2 * 7 * Config.pre_period_weeks,
     }
     log.info("Pre-trend test: rerunning the DiD with a fake start date one pre window earlier")
     pretrend_results = run_campaign_did(episodes, universal_outcomes, **pretrend_cols)
@@ -573,7 +592,8 @@ def add_reliability_checks(pooled_results, did_results, episodes, universal_outc
 
     n_tested = int(out["PLACEBO_P_VALUE"].notna().sum())
     log.info(f"Sales lift outside its placebo null (p < 0.05): {int(out['LIFT_DETECTED'].sum())}/{n_tested} tested campaigns")
-    log.info(f"Pre-trend test failed (p < 0.05): {int((~out['PASSES_PRETREND']).sum())}/{n_tested} tested campaigns")
+    log.info(f"Pre-trend test failed (p < 0.05): {int((~out['PASSES_PRETREND']).sum())}/"
+             f"{int(out['PASSES_PRETREND'].notna().sum())} tested campaigns")
     shift = ((out["ADJUSTED_DID_PER_WEEK"] - out["DID_ESTIMATE_PER_WEEK"]) / out["SE_PER_WEEK"]).abs()
     log.info(f"Level-adjusted DiD vs plain DiD: correlation "
              f"{out['ADJUSTED_DID_PER_WEEK'].corr(out['DID_ESTIMATE_PER_WEEK']):.3f}, shift in plain SEs: "

@@ -88,7 +88,8 @@ Campaigns that cannot be estimated (clean treated households of targeted): 1 (2 
 
   ![Placebo null](figures/fig_placebo_distribution.png)
 
-- **Pre-trend test.** The design is rerun with a start date four weeks earlier.
+- **Pre-trend test.** The design is rerun with a start date four weeks earlier, on the
+  households that also had no other campaign of their own in those earlier weeks.
   Campaign 2 fails.
 - **Level-adjusted DiD.** The DiD is adjusted for each household's earlier spend
   level. It correlates 0.996 with the plain DiD. The largest shift is
@@ -108,30 +109,32 @@ products in the coupon products' categories during the campaign: a fall would be
 cannibalization, a rise a halo. The second is the change in category spend after the
 campaign: a fall would be demand pulled forward. Both are in $ per household-week of
 the window concerned, and both are rerun at fake dates before the campaign, when
-nothing ran.
+nothing ran. Each comparison uses only households with no other campaign of their own
+in the windows it compares. Where fewer than 10 targeted households are left, it is
+not run ("not tested", with the number left).
 
 | Campaign | Rest of category (95% CI) | Same at fake dates | Weeks after | After the campaign (95% CI) | Same at fake dates |
 |---|---|---|---|---|---|
-| 19 | 0.71 (−1.84 to 3.26) | 1.94 (−1.57 to 5.45) | 7.0 | 1.10 (−1.74 to 3.94) | −1.01 (−5.35 to 3.34) |
-| 29 | 2.03 (0.05 to 4.00) | 3.49 (1.59 to 5.39) | 8.0 | 1.85 (−0.09 to 3.80) | 2.90 (0.84 to 4.96) |
-| 22 | 2.22 (−1.36 to 5.79) | −0.87 (−2.76 to 1.03) | 7.9 | 2.02 (−0.83 to 4.88) | 0.36 (−1.89 to 2.60) |
-| 5 | 0.38 (−0.78 to 1.54) | 0.62 (−1.39 to 2.63) | 10.0 | −0.25 (−1.70 to 1.21) | 1.11 (−1.68 to 3.90) |
-| 26 | 0.64 (−1.10 to 2.37) | 0.01 (−1.86 to 1.87) | 10.0 | −1.30 (−3.34 to 0.74) | −1.64 (−3.78 to 0.51) |
-| 4 | 0.71 (−0.28 to 1.71) | −0.17 (−2.17 to 1.84) | 7.0 | −0.04 (−0.94 to 0.85) | −3.92 (−5.52 to −2.31) |
-| 30 | −0.57 (−2.91 to 1.78) | −0.78 (−3.20 to 1.64) | 8.0 | −1.99 (−4.38 to 0.39) | −1.19 (−3.76 to 1.39) |
-| 2 | 2.16 (−1.52 to 5.84) | 1.76 (−1.39 to 4.92) | 7.0 | 1.38 (−2.25 to 5.00) | −1.43 (−2.94 to 0.08) |
-| 7 | 0.06 (−3.66 to 3.78) | 1.93 (0.32 to 3.54) | 8.0 | 0.03 (−2.97 to 3.03) | 3.91 (0.95 to 6.86) |
-| 18 | −0.06 (−1.01 to 0.90) | −0.08 (−1.10 to 0.94) | 9.9 | −1.86 (−4.26 to 0.54) | −5.82 (−7.92 to −3.71) |
-| 9 | −1.09 (−3.00 to 0.82) | 1.22 (−0.69 to 3.13) | 8.0 | 0.07 (−2.19 to 2.33) | 0.93 (−1.25 to 3.12) |
-| 8 | −0.42 (−1.60 to 0.76) | −1.06 (−2.32 to 0.20) | 10.0 | −3.03 (−5.22 to −0.83) | −3.87 (−6.17 to −1.56) |
-| 13 | −0.12 (−1.15 to 0.92) | −0.17 (−1.20 to 0.86) | 10.0 | −3.10 (−5.41 to −0.79) | −1.49 (−3.84 to 0.85) |
+| 19 | 0.71 (−1.84 to 3.26) | 1.53 (−2.73 to 5.78) | 7.0 | 1.45 (−1.53 to 4.43) | 0.43 (−3.99 to 4.85) |
+| 29 | 2.03 (0.05 to 4.00) | 3.49 (1.59 to 5.39) | 8.0 | 2.39 (0.46 to 4.32) | 3.20 (0.96 to 5.44) |
+| 22 | 2.22 (−1.36 to 5.79) | not tested (9 households) | 7.9 | 2.47 (−1.04 to 5.97) | not tested (6 households) |
+| 5 | 0.38 (−0.78 to 1.54) | 0.78 (−1.42 to 2.97) | 10.0 | not tested (4 households) | not tested (4 households) |
+| 26 | 0.64 (−1.10 to 2.37) | 0.01 (−1.86 to 1.87) | 10.0 | −0.76 (−4.64 to 3.11) | −6.66 (−9.81 to −3.50) |
+| 4 | 0.71 (−0.28 to 1.71) | −0.01 (−1.76 to 1.75) | 7.0 | not tested (2 households) | not tested (2 households) |
+| 30 | −0.57 (−2.91 to 1.78) | −0.61 (−3.99 to 2.77) | 8.0 | −1.67 (−5.59 to 2.24) | −3.28 (−8.37 to 1.82) |
+| 2 | 2.16 (−1.52 to 5.84) | not tested (8 households) | 7.0 | not tested (2 households) | not tested (2 households) |
+| 7 | 0.06 (−3.66 to 3.78) | 1.67 (0.04 to 3.29) | 8.0 | not tested (9 households) | not tested (8 households) |
+| 18 | −0.06 (−1.01 to 0.90) | 0.53 (−1.36 to 2.41) | 9.9 | −2.17 (−4.64 to 0.30) | −6.78 (−10.95 to −2.61) |
+| 9 | −1.09 (−3.00 to 0.82) | 1.13 (−1.21 to 3.47) | 8.0 | 0.27 (−1.31 to 1.86) | not tested (8 households) |
+| 8 | −0.42 (−1.60 to 0.76) | −1.44 (−2.98 to 0.09) | 10.0 | −2.00 (−5.18 to 1.18) | −11.07 (−15.39 to −6.76) |
+| 13 | −0.12 (−1.15 to 0.92) | −0.48 (−2.63 to 1.67) | 10.0 | −2.55 (−6.65 to 1.54) | −6.16 (−12.74 to 0.41) |
 
 - **Cannibalization.** No campaign shows a fall in the rest of the category beyond
   noise. Pooled over the 13 campaigns, the change is 0.22
   (SE 0.21) $ per household-week. Only campaign 29 moves beyond 1.96 SE, and upward.
 - **Fake dates.** The rest-of-category change fails the fake-date test in
-  2 of 13 campaigns (29, 7), the
-  post-window change in 5 of 13 (8, 18, 29, 4, 7).
+  2 of the 11 campaigns tested (29, 7), the
+  post-window change in 4 of 7 (26, 8, 18, 29).
   Heavy and light shoppers drift apart on the category over a few months. So these
   changes are reported in `fake_date_checks.csv` but not counted in profit.
 - **Campaign 8** is the largest with a full post window. Its treated households show no

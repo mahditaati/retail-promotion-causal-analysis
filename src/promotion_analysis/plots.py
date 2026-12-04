@@ -197,7 +197,8 @@ def plot_post_campaign_window(episodes, universal_outcomes, cfg, tables, campaig
     """
     Weekly spend on the campaign's category (its coupon products and every
     product in their commodities, as in build_universal_outcomes) per household, for its treated households and its controls
-    (_comparison_rows) that are in the panel to the end of the post window,
+    (_comparison_rows, with no other campaign of their own up to the end of the
+    post window, as in the post-window DiD) that are in the panel to its end,
     from pre_weeks before the start to the end of the post window (post_days).
     Only full weeks are drawn. Pull-forward would show as the
     treated line falling towards the controls after the campaign. The groups
@@ -207,7 +208,8 @@ def plot_post_campaign_window(episodes, universal_outcomes, cfg, tables, campaig
     never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
     windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
     treated_rows, control_rows = _comparison_rows(
-        campaign_id, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
+        campaign_id, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
+        days_after_end=post_days,
     )
     groups = {name: set(rows.dropna(subset=["Y_POST_CATEGORY_SALES"])["HOUSEHOLD_KEY"])
               for name, rows in (("treated", treated_rows), ("control", control_rows))}

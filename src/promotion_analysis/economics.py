@@ -7,7 +7,9 @@ import logging
 import numpy as np
 import pandas as pd
 
+from .config import Config
 from .did import _comparison_rows, pool_campaign_effects, run_campaign_did
+from .outcomes import fake_date_windows
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +167,7 @@ def compute_campaign_margin_economics(
 # as much in the largest campaigns), so these terms are exposed to drift between
 # heavy and light shoppers. run_fake_date_checks reruns both at fake dates
 # before the campaign, when nothing ran. Pooled over campaigns, the rival change
-# at fake dates is about as large as the real one, and the post window finds
+# at fake dates is at least as large as the real one, and the post window finds
 # larger "dips" at fake dates than after the real campaigns, so neither separates
 # a campaign effect from that drift. Both are reported with their fake-date results.
 # The sales lift has its own pre-trend test (add_reliability_checks); PASSES_PRETREND and
@@ -175,33 +177,50 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
     """
     For each campaign with a direct estimate, the rival and post-window DiDs
     rerun at fake dates: every window moved back so that the fake post window
-    ends before the real pre window, with the same lengths and scaling, on the
-    households in the panel over the fake windows. The post-window DiD itself uses
-    the households in the panel to the end of the post window. Nothing was launched at
-    the fake dates, so a fake-date estimate beyond 1.96 standard errors means
-    treated and control households drift apart on the category over this horizon.
+    ends before the real pre window, with the same lengths and scaling
+    (fake_date_windows), on the households in the panel over the fake windows.
+    The post-window DiD itself uses the households in the panel to the end of the
+    post window. Nothing was launched at the fake dates, so a fake-date estimate
+    beyond 1.96 standard errors means treated and control households drift apart
+    on the category over this horizon.
+
+    Each DiD keeps the households with no other campaign of their own in the
+    windows it compares (_comparison_rows): the real rival DiD the sales lift's
+    span, the post-window DiD that span and the post window, and a fake-date DiD
+    also the fake windows, so that nothing ran for its households at the fake
+    dates. A DiD with fewer than 10 such households on either side is not
+    computed (NaN), and neither is its fake-date check.
 
     Columns (per week of the window concerned, not shrunk):
       RIVAL_CHANGE_PER_WEEK (negative = cannibalization, positive = halo),
       RIVAL_SE_PER_WEEK: the rival DiD at the real dates, for its size
-      RIVAL_FAKE_DATE_CHANGE_PER_WEEK, RIVAL_FAKE_DATE_SE, RIVAL_PASSES_FAKE_DATE
+      RIVAL_FAKE_DATE_CHANGE_PER_WEEK, RIVAL_FAKE_DATE_SE, RIVAL_PASSES_FAKE_DATE,
+      RIVAL_FAKE_DATE_N_TREATED
       POST_WEEKS, POST_CATEGORY_CHANGE_PER_POST_WEEK (negative = pull-forward),
-      POST_SE_PER_POST_WEEK, POST_FAKE_DATE_CHANGE_PER_POST_WEEK,
-      POST_FAKE_DATE_SE, POST_PASSES_FAKE_DATE (NaN without a post window)
+      POST_SE_PER_POST_WEEK, POST_N_TREATED, POST_FAKE_DATE_CHANGE_PER_POST_WEEK,
+      POST_FAKE_DATE_SE, POST_PASSES_FAKE_DATE, POST_FAKE_DATE_N_TREATED
+      (NaN without a post window)
+    The N_TREATED columns count the treated households each DiD used.
     """
     linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
     never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
     windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
 
-    def _did(treated_rows, control_rows, outcome_col, baseline_col, weeks):
+    pre_days = 7 * Config.pre_period_weeks
+
+    def _did(campaign, days_before_start, days_after_end, outcome_col, baseline_col, weeks):
+        treated_rows, control_rows = _comparison_rows(
+            campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
+            days_before_start, days_after_end,
+        )
         change_treated = (treated_rows[outcome_col] - treated_rows[baseline_col]).dropna().to_numpy()
         change_control = (control_rows[outcome_col] - control_rows[baseline_col]).dropna().to_numpy()
         if weeks == 0 or len(change_treated) < 10 or len(change_control) < 10:
-            return np.nan, np.nan
+            return np.nan, np.nan, len(change_treated)
         estimate = (change_treated.mean() - change_control.mean()) / weeks
         se = np.sqrt(change_treated.var(ddof=1) / len(change_treated)
                      + change_control.var(ddof=1) / len(change_control)) / weeks
-        return estimate, se
+        return estimate, se, len(change_treated)
 
     rows = []
     for campaign in windows.index:
@@ -210,26 +229,35 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
         )
         if len(treated_rows) < 10 or len(control_rows) < 10:
             continue
+        start, end = (int(d) for d in windows.loc[campaign, ["START_DAY", "END_DAY"]])
         duration_weeks = windows.loc[campaign, "DURATION_DAYS"] / 7.0
-        post_weeks = post_days_by_campaign.get(campaign, 0) / 7
-        rival, rival_se = _did(treated_rows, control_rows, "Y_RIVAL_SALES", "Y_BASELINE_RIVAL_SALES", duration_weeks)
-        rival_fake, rival_fake_se = _did(treated_rows, control_rows,
-                                         "Y_FAKE_RIVAL_SALES", "Y_FAKE_BASELINE_RIVAL_SALES", duration_weeks)
-        post, post_se = _did(treated_rows, control_rows,
-                             "Y_POST_CATEGORY_SALES", "Y_BASELINE_POST_CATEGORY_SALES", post_weeks)
-        post_fake, post_fake_se = _did(treated_rows, control_rows,
-                                       "Y_FAKE_POST_CATEGORY_SALES", "Y_FAKE_BASELINE_POST_CATEGORY_SALES", post_weeks)
+        post_days = post_days_by_campaign.get(campaign, 0)
+        post_weeks = post_days / 7
+        fake_days_before_start = start - fake_date_windows(start, end, post_days, pre_days)["pre_start"]
+        rival, rival_se, _ = _did(campaign, pre_days, 0,
+                                  "Y_RIVAL_SALES", "Y_BASELINE_RIVAL_SALES", duration_weeks)
+        rival_fake, rival_fake_se, rival_fake_n = _did(campaign, fake_days_before_start, 0,
+                                                       "Y_FAKE_RIVAL_SALES", "Y_FAKE_BASELINE_RIVAL_SALES",
+                                                       duration_weeks)
+        post, post_se, post_n = _did(campaign, pre_days, post_days,
+                                     "Y_POST_CATEGORY_SALES", "Y_BASELINE_POST_CATEGORY_SALES", post_weeks)
+        post_fake, post_fake_se, post_fake_n = _did(campaign, fake_days_before_start, post_days,
+                                                    "Y_FAKE_POST_CATEGORY_SALES",
+                                                    "Y_FAKE_BASELINE_POST_CATEGORY_SALES", post_weeks)
         rows.append({
             "CAMPAIGN": campaign,
             "RIVAL_CHANGE_PER_WEEK": rival,
             "RIVAL_SE_PER_WEEK": rival_se,
             "RIVAL_FAKE_DATE_CHANGE_PER_WEEK": rival_fake,
             "RIVAL_FAKE_DATE_SE": rival_fake_se,
+            "RIVAL_FAKE_DATE_N_TREATED": rival_fake_n,
             "POST_WEEKS": post_weeks,
             "POST_CATEGORY_CHANGE_PER_POST_WEEK": post,
             "POST_SE_PER_POST_WEEK": post_se,
+            "POST_N_TREATED": post_n,
             "POST_FAKE_DATE_CHANGE_PER_POST_WEEK": post_fake,
             "POST_FAKE_DATE_SE": post_fake_se,
+            "POST_FAKE_DATE_N_TREATED": post_fake_n,
         })
 
     out = pd.DataFrame(rows)

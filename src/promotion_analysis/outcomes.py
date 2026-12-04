@@ -23,6 +23,21 @@ def observed_post_days(campaign_desc, post_windows_by_campaign, last_data_day, d
     }
 
 
+def fake_date_windows(start, end, post_days, pre_days):
+    """
+    The fake-date windows of a campaign: its pre, campaign and post windows
+    moved back by their total length, so that the fake post window ends the day
+    before the real pre window starts. Keys pre_start, start, end, post_end.
+    """
+    shift = (end - start + 1) + post_days + pre_days
+    return {
+        "pre_start": start - shift - pre_days,
+        "start": start - shift,
+        "end": end - shift,
+        "post_end": end - shift + post_days,
+    }
+
+
 def build_universal_outcomes(
     cfg,
     tables,
@@ -117,16 +132,8 @@ def build_universal_outcomes(
                                    default_post_weeks)
     pre_days = pre_period_weeks * 7
 
-    # Fake-date windows: shifted back by the campaign + post + pre length.
-    fake_windows = {}
-    for camp_id, b in windows.items():
-        shift = (b["END_DAY"] - b["START_DAY"] + 1) + post_days[camp_id] + pre_days
-        fake_windows[camp_id] = {
-            "pre_start": b["START_DAY"] - shift - pre_days,
-            "start": b["START_DAY"] - shift,
-            "end": b["END_DAY"] - shift,
-            "post_end": b["END_DAY"] - shift + post_days[camp_id],
-        }
+    fake_windows = {camp_id: fake_date_windows(b["START_DAY"], b["END_DAY"], post_days[camp_id], pre_days)
+                    for camp_id, b in windows.items()}
 
     outcomes = {}
     early_outcomes = {}
