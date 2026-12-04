@@ -12,15 +12,16 @@ the checks.
 | | Submitted | Now |
 |---|---|---|
 | Campaigns with an estimate of their own | 28 of 30 | 13 of 30 |
-| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 confirmed profit, 11 no detectable lift, 1 fails the pre-trend test, 17 not estimable |
+| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 likely profit (not significant after Holm correction), 11 no detectable lift, 1 fails the pre-trend test, 17 not estimable |
 | Campaign 18, sales lift ($ per household-week) | 15.15 | 0.08 (shrunk); its own DiD is -0.18 |
 | Campaign 13, sales lift | 10.60 | 0.06 (shrunk); its own DiD is -0.84 |
 | Campaign 8, sales lift | 7.26 | 0.06 (shrunk); its own DiD is -0.46 |
 
 The large lifts of the submission came from overlapping campaigns, from comparing unlike
 quantities and from the choice of control households, not from the campaigns. With those fixed,
-one campaign out of thirteen shows a lift and a profit beyond chance, and none shows a loss beyond
-chance.
+one campaign out of thirteen shows a lift and a profit interval above 0, on 16 households, and
+its profit does not hold after a correction for testing thirteen campaigns. None shows a loss
+beyond chance.
 
 ## Baseline and estimation
 
@@ -64,6 +65,9 @@ chance.
 - **The winner's-curse check compared type averages.** The held-out half re-estimated each winner
   with shrinkage that often returned its campaign type's mean. Each winner is now re-estimated on
   its own held-out households. (`7bcb07f`)
+- **A single interval above 0 was called confirmed.** With thirteen campaigns tested, one
+  can clear 0 by chance. A profit or loss is now confirmed only after a Holm correction, and
+  called likely otherwise; campaign 19 becomes a likely profit. (`6d7bae4`)
 
 ## Cannibalization and pulled-forward demand
 
@@ -101,8 +105,10 @@ chance.
 - **The recommended segment was the best of losing segments**, and the same segment was also on
   the stop list. Patterns are now pooled over the campaigns that pass the pre-trend test, with a test of
   whether the segments differ at all; none do. The recommendation is a randomized test of the one
-  campaign with a confirmed profit, with expected numbers from the held-out half and a holdout
+  campaign with a lift and a profit interval above 0, with expected numbers from the held-out half and a holdout
   sized from the data. (`94ef1b5`)
+- **Results were per household-week only.** The leaderboard now also gives totals per
+  campaign over the households measured, with intervals. (`6d7bae4`)
 
 ## Running and code
 
@@ -113,3 +119,6 @@ chance.
 - Dead code, repeated work and stale comments removed; the outcome table is built once
   (`0ef0195`, `75c6e92`). Campaigns without a profit no longer get a profit sign (`51b96e8`).
 - Markdown narrative added (`ba7f58a`).
+- The functions moved into a package, `src/promotion_analysis/`, with tests, including a DiD
+  run on synthetic households whose effect is known (`f3a8f3e`).
+- A results page with figures, `reports/results.md` (`3cf11f3`).

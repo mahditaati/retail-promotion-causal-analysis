@@ -9,6 +9,23 @@ The notebook as it was submitted is kept under the tag
 [`v0.1-hackathon-submission`](https://github.com/mahditaati/retail-promotion-causal-analysis/tree/v0.1-hackathon-submission).
 What changed since then, and why, is in [`docs/CHANGES_SINCE_HACKATHON.md`](docs/CHANGES_SINCE_HACKATHON.md).
 
+## Main findings
+
+- 13 of the 30 campaigns can be measured. In the other 17, fewer than 10 targeted
+  households are left to compare, mostly because the rest also had another campaign in
+  the same weeks, and two overlapping campaigns cannot be told apart.
+- None of the 13 shows a loss beyond chance, and only campaign 19 shows a lift beyond
+  chance. Its profit, 0.65 $ per household-week (95% CI 0.22 to 1.16), comes from 16
+  households and is not significant once the 13 tests are taken into account (Holm p 0.10).
+- Pooled over the 12 campaigns that pass the pre-trend test, the effect is close to zero:
+  profit 0.03 $ per household-week (95% CI −0.003 to 0.07).
+- Campaign type, coupon depth, department and duration do not separate good campaigns
+  from bad ones.
+- Recommendation: re-test campaign 19's mechanic with a randomized 20% holdout, and stop
+  running overlapping campaigns on the same households so that campaigns can be measured.
+
+Full tables and figures: [`reports/results.md`](reports/results.md).
+
 ## The question
 
 Higher sales during a campaign do not show that the campaign caused them. Some of the increase
@@ -23,6 +40,11 @@ For each campaign:
 2. Did it take sales from other products, or pull purchases forward?
 3. Did the extra margin cover the cost of the discounts?
 4. Which kinds of campaigns worked better, and what should run next?
+
+Not attempted: differences between kinds of households (for example frequent and
+occasional shoppers), calendar timing, channel (the display and mailer file is not used),
+and a budget split across campaigns; with one campaign showing a lift there is nothing to
+split a budget over.
 
 ## Data
 
@@ -41,7 +63,36 @@ The data is not included here. See [`data/README.md`](data/README.md) for where 
 | Pooling | Campaign estimates are partially pooled within campaign type (empirical Bayes, DerSimonian-Laird), so small campaigns do not rank high by chance. Campaigns with fewer than 10 clean treated or control households get no estimate and are reported as not estimable. |
 | Checks | Two tests for every campaign with its own estimate. A placebo test runs the same DiD on fake treatment groups drawn from the campaign's control households, to tell a real lift from noise. It compares each estimate divided by its standard error, not the raw estimates: targeted households buy more and vary more than the others, so fake groups of control households would make the noise look smaller than it is. A pre-trend test reruns the whole design with a fake start date four weeks earlier, to catch groups that were already drifting apart. The comparisons on the rest of the category are also rerun at fake dates before the campaign. A 50/50 split of households measures the winner's curse: campaigns are ranked on one half, and the top three are re-estimated on the other half, which played no part in choosing them; their lift and profit there are the expected numbers for a campaign picked as best. As a robustness check, each lift is also estimated with an adjustment for the household's spend level in the weeks before the baseline, in case heavy and light shoppers trend differently. |
 | Economics | Shelf price from the sales value plus the loyalty and coupon-match discounts recorded on each purchase, discount depth, break-even lift, incremental profit with bootstrap intervals, and ROI (profit per dollar of discount the retailer pays) with Fieller intervals. ROI is given only where that cost is clearly above 0; where it may be 0 or negative a ratio means nothing, and profit is the number to read. Profit is the retailer's: the margin on the extra spend, valued at shelf price, minus the extra discounts the retailer pays itself (the loyalty-card discount, its match on coupons and coupons on its own brand). Manufacturer coupons are not a cost, because the manufacturer pays them back. The change in spend on the rest of the category (cannibalization or a halo) and spend after the campaign are reported but not counted: the same comparisons at fake dates, when nothing ran, find changes as large as the real ones or larger. Gross margin is not in the data and is assumed to be 30% of what the retailer takes in on a product, on average over all its sales. |
-| Decision | A verdict for each campaign. Patterns by campaign type, coupon depth, department and campaign length, pooled over the campaigns that pass the pre-trend test, with a test of whether the segments differ at all. A recommended next campaign with expected numbers from the held-out half and a randomized holdout sized from the data, and a stop list. |
+| Decision | A verdict for each campaign; a profit or loss counts as confirmed only if it holds after a Holm correction over the campaigns tested, and as likely otherwise. Totals per campaign over the households measured. Patterns by campaign type, coupon depth, department and campaign length, pooled over the campaigns that pass the pre-trend test, with a test of whether the segments differ at all. A recommended next campaign with expected numbers from the held-out half and a randomized holdout sized from the data, and a stop list. |
+
+Alternatives tried and rejected:
+
+- **Matching controls on past spend** (propensity matching, the submitted method).
+  Controls picked for a high past spend partly fell back later, and that fall showed up
+  as lift: campaign 13 had a lift of 4.38 with matching and −0.72 without.
+- **Counting the rest-of-category and after-campaign changes in profit.** The same
+  comparisons at fake dates, when no campaign ran, move as much or more, so they measure
+  drift between heavy and light shoppers, not cannibalization or pulled-forward demand.
+
+## Limitations
+
+- **Margin is assumed.** Gross margin is not in the data. Profit uses 30%; the notebook
+  also shows 20% and 40%, and the break-even share each campaign needs, which does not
+  depend on any estimate.
+- **Cannibalization and pulled-forward demand are reported, not counted.** We could not
+  separate them from the drift between heavy and light shoppers, because the same
+  changes appear at fake dates. If a campaign did take sales from other products, its
+  profit here is too high.
+- **Parallel trends are checked, not proven.** The pre-trend test can only show that
+  treated and control households moved together before the campaign.
+- **Totals cover the households measured.** Targeted households with another campaign in
+  the same weeks are left out, because their change mixes two campaigns.
+- **Not in the data:** fixed campaign costs, free goods and stockouts. Stockouts would
+  bias the lifts toward zero.
+- **In-store display is not separated from the coupon.** The display and mailer file
+  (`causal_data.csv`) is not used.
+- Households in the panel with no trip in a window count as zero spend. Households that
+  joined late or left during the weeks compared are not compared.
 
 ## Repository structure
 
@@ -50,6 +101,7 @@ The data is not included here. See [`data/README.md`](data/README.md) for where 
 ├── notebooks/
 │   └── promotion_analysis.ipynb   # the analysis, step by step, with its results
 ├── src/promotion_analysis/        # the functions the notebook calls, one module per step
+├── reports/                       # results.md and its figures
 ├── tests/                         # formula checks and a DiD run on synthetic data
 ├── data/                          # Dunnhumby CSV files go here (not tracked)
 ├── docs/
