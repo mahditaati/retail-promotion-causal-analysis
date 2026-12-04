@@ -40,6 +40,13 @@ beyond chance.
 - **Other campaigns in the baseline window.** Households with another campaign of their own in
   the four weeks before the start are now left out of both groups, as those with one during it
   already were. Campaigns with an estimate of their own: 21 to 14. (`41a67f5`)
+- **Other campaigns in the windows of the checks.** The pre-trend test, the post-window
+  comparison and the fake-date checks use weeks before the baseline or after the campaign, and
+  households with another campaign in those weeks were still in them. Each now leaves those
+  households out for the weeks it compares, and a check with fewer than 10 left is not run.
+  The estimates and verdicts do not change. Of the 13 campaigns, the post-window comparison is
+  no longer run for 4, its fake-date check for 6, and the rest-of-category fake-date check for 2.
+  (`74ed13b`)
 - **Samples depended on shopping after the campaign.** A household was compared if it shopped at
   all in the post window, and households that had left the panel were kept as zero spend. Now the
   sample is the households in the panel over the weeks compared, whatever they bought. (`27f3ddd`)
