@@ -141,6 +141,11 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
   whether the segments differ at all; none do. The recommendation is a randomized test of the one
   campaign with a lift and a profit interval above 0, with expected numbers from the held-out half and a holdout
   sized from the data. (`94ef1b5`)
+- **No answer on which customers to target.** Within each campaign, lighter and heavier buyers
+  of its coupon products (split on their spend before the baseline) now get their own lift,
+  profit and pre-trend test, and the profit difference between them is tested. It could be
+  tested in 6 of 13 campaigns; none differs, and pooled the difference is 0.025 $ per
+  household-week (SE 0.048), so no group is recommended. (`6557847`)
 - **Results were per household-week only.** The leaderboard now also gives totals per
   campaign over the households measured, with intervals. (`6d7bae4`)
 
