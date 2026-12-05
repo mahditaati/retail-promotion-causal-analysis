@@ -141,6 +141,53 @@ def plot_placebo_distribution(placebo_draws, pooled_results, n_campaigns=3, save
     return fig
 
 
+# ---- Pre-trend: the treated-control gap before and during each campaign ----
+def plot_pretrend_event_study(pretrend_by_window, pooled_results, campaign_desc, baseline_weeks_by_campaign,
+                              save_dir="pipeline_output"):
+    """
+    One panel per campaign with a direct estimate: how far the treated-control
+    gap in spend on its coupon products moved from the baseline, in $ per
+    household-week with 95% intervals. Before the baseline it is the pre-trend
+    test's DiD of each window (run_pretrend_test; it should sit at 0); during
+    the campaign it is the sales lift (DID_ESTIMATE_PER_WEEK). The baseline is
+    the reference, 0 by construction.
+    """
+    tested = pooled_results[pooled_results["IS_DIRECT_ESTIMATE"] == 1].sort_values("N_TREATED", ascending=False)
+    ends = campaign_desc.set_index("CAMPAIGN")
+    n_cols = 4
+    n_rows = int(np.ceil(len(tested) / n_cols))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(4 * n_cols, 3 * n_rows), squeeze=False)
+    for ax, (_, row) in zip(axes.flat, tested.iterrows()):
+        campaign = row["CAMPAIGN"]
+        weeks = (ends.loc[campaign, "END_DAY"] - ends.loc[campaign, "START_DAY"] + 1) / 7
+        baseline = baseline_weeks_by_campaign[campaign]
+        pre = pretrend_by_window[pretrend_by_window["CAMPAIGN"] == campaign]
+        mid = (pre["WINDOW_START_WEEK"] + pre["WINDOW_END_WEEK"]) / 2
+        ax.errorbar(mid, pre["GAP_CHANGE_PER_WEEK"], yerr=1.96 * pre["SE_PER_WEEK"], fmt="o", color="#1f77b4",
+                    capsize=3, label="window before the baseline")
+        ax.errorbar([weeks / 2], [row["DID_ESTIMATE_PER_WEEK"]], yerr=[1.96 * row["SE_PER_WEEK"]], fmt="s",
+                    color="#d62728", capsize=3, label="campaign (sales lift)")
+        ax.axvspan(-baseline, 0, color="#c7c7c7", alpha=0.4, label="baseline")
+        ax.axvspan(0, weeks, color="#ffdd57", alpha=0.3, label="campaign window")
+        ax.axhline(0, color="black", linewidth=0.8)
+        p = row.get("PRETREND_P_VALUE", np.nan)
+        test = f"pre-trend p={p:.2f}" if pd.notna(p) else "pre-trend not tested"
+        ax.set_title(f"Campaign {campaign} (n={int(row['N_TREATED'])}), {test}", fontsize=9)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    for ax in axes.flat[len(tested):]:
+        ax.axis("off")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Gap change ($ per HH-week)")
+    for ax in axes[-1, :]:
+        ax.set_xlabel("Weeks relative to campaign start")
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="lower right", fontsize=9)
+    fig.suptitle("Treated-control gap in coupon-product spend, relative to the baseline")
+    fig.tight_layout()
+    fig.savefig(f"{save_dir}/fig_pretrend_event_study.png", dpi=150, bbox_inches="tight")
+    plt.show()
+    return fig
+
+
 # ---- Winner's curse: ranking estimate vs held-out estimate -----------------
 def plot_winners_curse_shrinkage(post_selection_summary, save_dir="pipeline_output"):
     """

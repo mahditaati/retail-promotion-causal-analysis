@@ -18,7 +18,11 @@ class Config:
 
     # Analysis parameters -- these are choices, not facts from the files.
     # State them explicitly so they're easy to challenge/change.
-    pre_period_weeks: int = 4          # weeks before campaign start used as baseline
+    # Windows before a campaign are counted in blocks of pre_window_weeks. The
+    # baseline is one or more of them (build_campaign_baseline_windows), at most
+    # max_baseline_weeks; the pre-trend test compares the earlier ones with it.
+    pre_window_weeks: int = 4
+    max_baseline_weeks: int = 12
     transaction_chunksize: int = 1_000_000  # the file has about 2.6M rows
 
     paths: dict = field(init=False)

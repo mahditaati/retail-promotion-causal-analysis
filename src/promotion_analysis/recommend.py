@@ -6,6 +6,7 @@ import logging
 import numpy as np
 import pandas as pd
 
+from .config import Config
 from .economics import margin_on_shelf
 from .leaderboard import CONFIRMED_LOSS, LIKELY_LOSS, PROFIT_VERDICTS, Z_POWER
 
@@ -33,7 +34,7 @@ log = logging.getLogger(__name__)
 #     two-sided, 20% of the targeted households held out at random).
 # Stop list: confirmed and likely losses; campaigns that cannot be evaluated because too
 # few of their targeted households are left to compare, mostly because the others
-# had another campaign in the four weeks before or during (_comparison_rows); and campaigns whose retailer-paid coupon discount cannot
+# had another campaign in the baseline weeks before or during (_comparison_rows); and campaigns whose retailer-paid coupon discount cannot
 # be earned back even if every coupon unit were an extra purchase
 # (UNPROFITABLE_BY_DESIGN), when that depth rests on enough coupon units.
 
@@ -155,18 +156,22 @@ def generate_campaign_recommendations(
     holdout["N_HELD_OUT"] = (holdout["N_TARGETED"] * holdout_share).round()
     if not holdout.empty:
         print(f"Holdout: hold out {holdout_share:.0%} of targeted households at random; neither group gets another "
-              f"campaign in the 4 weeks before or during. To detect {effect:.3f} $/household-week of profit:")
+              f"campaign in its baseline weeks before it or during it. To detect {effect:.3f} $/household-week "
+              f"of profit:")
     for _, row in holdout.iterrows():
         print(f"- {row['BASIS']:<28} sd {row['SD_PROFIT_CHANGE']:.2f}: {int(row['N_TARGETED']):,} targeted households")
 
     # ---- 6. Stop list
     targeted = episodes.groupby("CAMPAIGN").size()
+    baseline_weeks = (episodes.groupby("CAMPAIGN")["BASELINE_WEEKS"].max() if "BASELINE_WEEKS" in episodes
+                      else pd.Series(dtype=float))
     stop = [{"CAMPAIGN": c, "REASON": "confirmed loss" if cp.loc[c, "VERDICT"] == CONFIRMED_LOSS
              else "likely loss (not significant after Holm correction)"}
             for c in cp.index[cp["VERDICT"].isin([CONFIRMED_LOSS, LIKELY_LOSS])]]
     stop += [{"CAMPAIGN": c, "REASON": f"cannot be evaluated: {int(targeted[c])} targeted households, "
-                                       f"{int(cp.loc[c, 'N_TREATED'])} without another campaign in the 4 weeks before or during "
-                                       f"and in the panel from 4 weeks before to the end"}
+                                       f"{int(cp.loc[c, 'N_TREATED'])} without another campaign in the "
+                                       f"{baseline_weeks.get(c, Config.pre_window_weeks):.0f}-week baseline or "
+                                       f"during and in the panel from the baseline to the end"}
              for c in cp.index[cp["IS_DIRECT_ESTIMATE"] == 0]]
     by_design = margin_econ[margin_econ["UNPROFITABLE_BY_DESIGN"]]
     stop += [{"CAMPAIGN": r["CAMPAIGN"], "REASON": f"retailer-paid discount cannot be earned back "

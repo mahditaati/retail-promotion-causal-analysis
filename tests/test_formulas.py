@@ -3,6 +3,7 @@ import math
 import pandas as pd
 import pytest
 
+from promotion_analysis.data import build_campaign_baseline_windows
 from promotion_analysis.economics import margin_on_shelf
 from promotion_analysis.patterns import chi2_sf, cochran_q, inverse_variance_pool
 from promotion_analysis.leaderboard import Z_POWER, holm_adjust
@@ -43,3 +44,12 @@ def test_holdout_size_gives_the_planned_power():
     n = holdout_households(sd, effect, share)
     se = sd * math.sqrt(1 / (n * (1 - share)) + 1 / (n * share))
     assert effect / se == pytest.approx(Z_POWER)
+
+
+def test_baseline_covers_the_basket_cycle_in_whole_windows():
+    cycles = pd.DataFrame({"CAMPAIGN": [1, 2, 3, 4, 5], "n_households": [500, 500, 500, 500, 10],
+                           "p75_gap": [12.5, 28.0, 28.4, 200.0, 60.0]})
+    weeks, _ = build_campaign_baseline_windows(cycles, [1, 2, 3, 4, 5, 6])
+    # one window if the basket is bought within 4 weeks; whole windows above; at most 12 weeks;
+    # one window if the gap rests on too few households or is unknown
+    assert weeks == {1: 4, 2: 4, 3: 8, 4: 12, 5: 4, 6: 4}

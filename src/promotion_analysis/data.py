@@ -1,4 +1,4 @@
-"""Reference tables, coupon de-duplication, repurchase cycles and post-window lengths."""
+"""Reference tables, coupon de-duplication, repurchase cycles, and baseline and post-window lengths."""
 from __future__ import annotations
 
 import logging
@@ -21,6 +21,55 @@ log = logging.getLogger(__name__)
 # campaign of its own overlaps. Campaigns it was not assigned to do not count:
 # their coupons did not reach it. So no campaign-free period is needed, which a
 # retailer with campaigns running all year would not have.
+def _own_campaign_windows(campaign_desc, campaign_table):
+    """{household: array of [START_DAY, END_DAY] of the campaigns it was assigned to}."""
+    windows = campaign_desc.set_index("CAMPAIGN")[["START_DAY", "END_DAY"]]
+    return {
+        hh: windows.loc[sorted(set(camps))].to_numpy()
+        for hh, camps in campaign_table.groupby("HOUSEHOLD_KEY")["CAMPAIGN"]
+    }
+
+
+def _median_gaps_outside_own_campaigns(days, group_col, own_windows, min_purchases):
+    """
+    days: one row per (household_key, group_col, DAY) on which the household bought
+    from the group. A gap between two consecutive such days counts if no campaign
+    the household was assigned to overlaps it, its two days included. Returns,
+    per (group, household) with at least min_purchases - 1 counted gaps, the
+    household's median gap in days (column "median"), and a boolean array of which
+    gaps were counted.
+    """
+    days = days.drop_duplicates().sort_values(["household_key", group_col, "DAY"])
+    days["PREV_DAY"] = days.groupby(["household_key", group_col])["DAY"].shift()
+    gaps = days.dropna(subset=["PREV_DAY"]).reset_index(drop=True)
+
+    counted = np.ones(len(gaps), dtype=bool)
+    for hh, idx in gaps.groupby("household_key").indices.items():
+        own = own_windows.get(hh)
+        if own is None:
+            continue
+        first, last = gaps["PREV_DAY"].to_numpy()[idx], gaps["DAY"].to_numpy()[idx]
+        overlaps = (own[:, 0][None, :] <= last[:, None]) & (first[:, None] <= own[:, 1][None, :])
+        counted[idx] = ~overlaps.any(axis=1)
+    gaps = gaps[counted]
+
+    per_household = (gaps.assign(GAP=gaps["DAY"] - gaps["PREV_DAY"])
+                     .groupby([group_col, "household_key"])["GAP"].agg(["median", "size"]))
+    return per_household[per_household["size"] >= min_purchases - 1], counted
+
+
+def _summarise_cycles(per_household, group_col):
+    """n_households and the median, 75th and 90th percentile of the households' median gaps."""
+    return (
+        per_household.groupby(group_col)["median"]
+        .agg(n_households="count", median_gap="median",
+             p75_gap=lambda s: np.percentile(s, 75),
+             p90_gap=lambda s: np.percentile(s, 90))
+        .reset_index()
+        .sort_values("n_households", ascending=False)
+    )
+
+
 def estimate_repurchase_cycles(cfg, campaign_desc, campaign_table, product, min_purchases=3):
     """
     Streams transaction_data.csv once and collects, per household and commodity,
@@ -34,12 +83,6 @@ def estimate_repurchase_cycles(cfg, campaign_desc, campaign_table, product, min_
     in days.
     """
     log.info("Estimating repurchase cycles outside each household's own campaigns")
-
-    windows = campaign_desc.set_index("CAMPAIGN")[["START_DAY", "END_DAY"]]
-    own_windows = {
-        hh: windows.loc[sorted(set(camps))].to_numpy()
-        for hh, camps in campaign_table.groupby("HOUSEHOLD_KEY")["CAMPAIGN"]
-    }
     product_commodity = product.set_index("PRODUCT_ID")["COMMODITY_DESC"]
 
     parts = []
@@ -50,41 +93,52 @@ def estimate_repurchase_cycles(cfg, campaign_desc, campaign_table, product, min_
             subset=["COMMODITY_DESC"])
         parts.append(chunk[["household_key", "COMMODITY_DESC", "DAY"]].drop_duplicates())
 
-    days = (pd.concat(parts, ignore_index=True).drop_duplicates()
-            .sort_values(["household_key", "COMMODITY_DESC", "DAY"]))
-    days["PREV_DAY"] = days.groupby(["household_key", "COMMODITY_DESC"])["DAY"].shift()
-    gaps = days.dropna(subset=["PREV_DAY"]).reset_index(drop=True)
-
-    counted = np.ones(len(gaps), dtype=bool)
-    for hh, idx in gaps.groupby("household_key").indices.items():
-        own = own_windows.get(hh)
-        if own is None:
-            continue
-        first, last = gaps["PREV_DAY"].to_numpy()[idx], gaps["DAY"].to_numpy()[idx]
-        overlaps = (own[:, 0][None, :] <= last[:, None]) & (first[:, None] <= own[:, 1][None, :])
-        counted[idx] = ~overlaps.any(axis=1)
-    gaps = gaps[counted]
+    per_household, counted = _median_gaps_outside_own_campaigns(
+        pd.concat(parts, ignore_index=True), "COMMODITY_DESC",
+        _own_campaign_windows(campaign_desc, campaign_table), min_purchases)
     log.info(f"Gaps between purchases outside the household's own campaigns: {counted.sum():,} of "
              f"{len(counted):,} ({counted.mean():.1%})")
-
-    per_household = (gaps.assign(GAP=gaps["DAY"] - gaps["PREV_DAY"])
-                     .groupby(["COMMODITY_DESC", "household_key"])["GAP"].agg(["median", "size"]))
-    per_household = per_household[per_household["size"] >= min_purchases - 1]
     if per_household.empty:
         log.warning("No household has enough gaps outside its own campaigns for any commodity; "
                     "post windows fall back to their default length.")
         return pd.DataFrame(columns=["COMMODITY_DESC", "n_households", "median_gap", "p75_gap", "p90_gap"])
 
-    summary = (
-        per_household.groupby("COMMODITY_DESC")["median"]
-        .agg(n_households="count", median_gap="median",
-             p75_gap=lambda s: np.percentile(s, 75),
-             p90_gap=lambda s: np.percentile(s, 90))
-        .reset_index()
-        .sort_values("n_households", ascending=False)
-    )
+    summary = _summarise_cycles(per_household, "COMMODITY_DESC")
     log.info(f"Repurchase-cycle estimates computed for {len(summary)} commodities "
              f"(households with >= {min_purchases - 1} gaps outside their own campaigns)")
+    return summary
+
+
+def estimate_basket_cycles(cfg, campaign_desc, campaign_table, coupon, min_purchases=3):
+    """
+    The repurchase cycle of each campaign's basket: as estimate_repurchase_cycles,
+    with a purchase day being a day the household bought any of the campaign's
+    coupon products. This is how often a household buys the products whose
+    spend the campaign's DiD compares, so it sets how long a baseline must be to
+    measure that spend's normal rate (build_campaign_baseline_windows).
+
+    Returns one row per campaign: CAMPAIGN, n_households, median_gap, p75_gap,
+    p90_gap (days).
+    """
+    log.info("Estimating the repurchase cycle of each campaign's coupon products")
+    eligible = dedupe_coupon_table(coupon)[["CAMPAIGN", "PRODUCT_ID"]].drop_duplicates()
+    campaigns_of_product = eligible.groupby("PRODUCT_ID")["CAMPAIGN"].apply(list)
+
+    parts = []
+    for chunk in pd.read_csv(cfg.paths["transaction"], chunksize=cfg.transaction_chunksize):
+        chunk.columns = [c.strip() for c in chunk.columns]
+        chunk = chunk[(chunk["QUANTITY"] > 0) & chunk["PRODUCT_ID"].isin(campaigns_of_product.index)]
+        chunk = chunk[["household_key", "PRODUCT_ID", "DAY"]].drop_duplicates()
+        chunk = chunk.assign(CAMPAIGN=chunk["PRODUCT_ID"].map(campaigns_of_product)).explode("CAMPAIGN")
+        parts.append(chunk[["household_key", "CAMPAIGN", "DAY"]].drop_duplicates())
+
+    per_household, _ = _median_gaps_outside_own_campaigns(
+        pd.concat(parts, ignore_index=True), "CAMPAIGN",
+        _own_campaign_windows(campaign_desc, campaign_table), min_purchases)
+    if per_household.empty:
+        return pd.DataFrame(columns=["CAMPAIGN", "n_households", "median_gap", "p75_gap", "p90_gap"])
+    summary = _summarise_cycles(per_household, "CAMPAIGN").sort_values("CAMPAIGN").reset_index(drop=True)
+    summary["CAMPAIGN"] = summary["CAMPAIGN"].astype(int)
     return summary
 
 
@@ -139,7 +193,7 @@ def load_reference_tables(cfg: Config) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# Post-window length per campaign, from the repurchase cycle
+# Coupon de-duplication; post-window and baseline lengths per campaign
 # --------------------------------------------------------------------------- #
 
 def dedupe_coupon_table(coupon: pd.DataFrame) -> pd.DataFrame:
@@ -195,3 +249,39 @@ def build_campaign_post_windows(repurchase_cycles, coupon, product,
                     f"some of their products are bought again later than that.")
     log.info(f"Post-window range: {breakdown_df['POST_WEEKS'].min()}-{breakdown_df['POST_WEEKS'].max()} weeks")
     return breakdown_df.set_index("CAMPAIGN")["POST_WEEKS"].to_dict(), breakdown_df
+
+
+def build_campaign_baseline_windows(basket_cycles, campaign_ids, window_weeks=Config.pre_window_weeks,
+                                    max_weeks=Config.max_baseline_weeks, min_households=30):
+    """
+    Baseline length in weeks per campaign: the p75 repurchase gap of its coupon
+    products as a basket (estimate_basket_cycles), rounded up to whole windows of
+    window_weeks, at least one window and at most max_weeks.
+
+    The baseline is the spend each household's change is measured from, so it
+    has to show the household's normal rate of buying these products. One
+    shorter than the gap between purchases mostly records whether a purchase
+    happened to fall inside it, and if households were picked for the campaign
+    because they had bought little lately, a short baseline catches that dip and
+    the return to normal shows up as a lift. A basket bought every week is
+    measured in one window; a rarely bought one needs several. The basket's
+    gap, not its slowest commodity's (as for the post window), is what counts
+    here: a slow commodity carries little of a frequently bought basket's spend.
+
+    A longer baseline needs a longer span free of the household's other
+    campaigns, so it is not longer than the products need. A campaign without a
+    gap resting on min_households households gets one window.
+    Returns ({CAMPAIGN: weeks}, breakdown table).
+    """
+    cycles = basket_cycles.set_index("CAMPAIGN")
+    breakdown = []
+    for campaign in sorted(campaign_ids):
+        known = campaign in cycles.index and cycles.loc[campaign, "n_households"] >= min_households
+        p75 = cycles.loc[campaign, "p75_gap"] if known else np.nan
+        windows = int(np.ceil(p75 / (7 * window_weeks))) if known else 1
+        weeks = int(min(max(windows, 1) * window_weeks, max_weeks // window_weeks * window_weeks))
+        breakdown.append({"CAMPAIGN": campaign, "BASKET_P75_GAP_DAYS": p75, "BASELINE_WEEKS": weeks})
+    breakdown_df = pd.DataFrame(breakdown)
+    log.info("Baseline length (weeks) -> campaigns: "
+             + ", ".join(f"{w}: {len(g)}" for w, g in breakdown_df.groupby("BASELINE_WEEKS")))
+    return breakdown_df.set_index("CAMPAIGN")["BASELINE_WEEKS"].to_dict(), breakdown_df

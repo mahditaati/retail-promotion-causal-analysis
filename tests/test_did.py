@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from promotion_analysis.bootstrap import placebo_p_value
-from promotion_analysis.did import run_campaign_did
+from promotion_analysis.did import run_campaign_did, run_pretrend_test
 
 WEEKS = 6
 
@@ -73,3 +73,39 @@ def test_placebo_p_value_finds_an_effect_and_none_without_one():
     assert placebo_p_value(rng.lognormal(0, 1, 30) + 3.0, control, 999, rng) < 0.01
     p_null = [placebo_p_value(rng.lognormal(0, 1, 30), control, 199, rng) for _ in range(40)]
     assert 0.3 < np.mean(p_null) < 0.7
+
+
+def with_pre_windows(trend_per_window, seed=0, n_treated=300, n_control=1200):
+    """Synthetic households with a 4-week baseline and two 4-week windows before it
+    (as build_universal_outcomes stores them, scaled to the campaign's length).
+    The treated households' spend moves by trend_per_window per window towards the
+    baseline; the controls' does not."""
+    rng = np.random.default_rng(seed)
+    episodes, outcomes = synthetic(effect_per_week=0.0, seed=seed, n_treated=n_treated, n_control=n_control)
+    treated = outcomes["HOUSEHOLD_KEY"] < n_treated
+    level = outcomes["Y_BASELINE_ELIGIBLE_SALES"]
+    outcomes["BASELINE_WEEKS"] = 4
+    outcomes["Y_PRE_WINDOW_1_ELIGIBLE_SALES"] = level
+    for k in (2, 3):
+        drift = treated * trend_per_window * (k - 1) * WEEKS
+        outcomes[f"Y_PRE_WINDOW_{k}_ELIGIBLE_SALES"] = level + drift + rng.normal(0, 10, len(outcomes))
+    return episodes, outcomes
+
+
+def test_pretrend_test_flags_a_trend_and_passes_without_one():
+    tests, by_window, _ = run_pretrend_test(*with_pre_windows(0.0), n_draws_per_campaign=199)
+    assert tests.loc[0, "PRETREND_WINDOWS"] == 2  # a 6-week campaign: two 4-week windows
+    assert tests.loc[0, "PRETREND_P_VALUE"] > 0.05
+    assert list(by_window["WINDOW_START_WEEK"]) == [-8, -12]
+
+    tests, _, _ = run_pretrend_test(*with_pre_windows(1.0), n_draws_per_campaign=199)
+    assert tests.loc[0, "PRETREND_P_VALUE"] < 0.01
+
+
+def test_pretrend_window_without_enough_households_is_left_out():
+    episodes, outcomes = with_pre_windows(0.0)
+    # only 5 treated households were in the panel in the farthest window
+    outcomes.loc[outcomes["HOUSEHOLD_KEY"].between(5, 299), "Y_PRE_WINDOW_3_ELIGIBLE_SALES"] = np.nan
+    tests, by_window, _ = run_pretrend_test(episodes, outcomes, n_draws_per_campaign=99)
+    assert tests.loc[0, "PRETREND_WINDOWS"] == 1
+    assert len(by_window) == 1

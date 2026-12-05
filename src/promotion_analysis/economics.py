@@ -7,8 +7,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .config import Config
-from .did import _comparison_rows, pool_campaign_effects, run_campaign_did
+from .did import _comparison_rows, baseline_days, pool_campaign_effects, run_campaign_did
 from .outcomes import fake_date_windows
 
 log = logging.getLogger(__name__)
@@ -208,8 +207,6 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
     never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
     windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
 
-    pre_days = 7 * Config.pre_period_weeks
-
     def _did(campaign, days_before_start, days_after_end, outcome_col, baseline_col, weeks):
         treated_rows, control_rows = _comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
@@ -235,6 +232,7 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
         duration_weeks = windows.loc[campaign, "DURATION_DAYS"] / 7.0
         post_days = post_days_by_campaign.get(campaign, 0)
         post_weeks = post_days / 7
+        pre_days = baseline_days(universal_outcomes, campaign)
         fake_days_before_start = start - fake_date_windows(start, end, post_days, pre_days)["pre_start"]
         rival, rival_se, _ = _did(campaign, pre_days, 0,
                                   "Y_RIVAL_SALES", "Y_BASELINE_RIVAL_SALES", duration_weeks)

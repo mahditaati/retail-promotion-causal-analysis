@@ -6,9 +6,12 @@ and checks.
   - coupon.csv is deduplicated on (CAMPAIGN, COUPON_UPC, PRODUCT_ID) before
     eligible products are counted (dedupe_coupon_table).
   - A household with another of its own campaigns in a window a comparison
-    uses is left out of that comparison (_comparison_rows): the pre window and
+    uses is left out of that comparison (_comparison_rows): the baseline and
     the campaign window for the sales lift, and also the earlier or later
     windows a check uses, for that check.
+  - The baseline of each campaign is as long as its coupon products' repurchase
+    cycle needs (build_campaign_baseline_windows; BASELINE_WEEKS in the outcome
+    table); run_baseline_sensitivity reruns the lift with other lengths.
   - Effects are per household-week, not campaign totals, because campaign
     duration ranges 33-162 days.
 """
@@ -21,6 +24,7 @@ import pandas as pd
 
 from .config import Config
 from .data import dedupe_coupon_table
+from .outcomes import pre_window_column, pretrend_window_count
 
 log = logging.getLogger(__name__)
 
@@ -183,17 +187,26 @@ def audit_transactions(cfg: Config) -> dict:
 # --------------------------------------------------------------------------- #
 
 
+def baseline_days(uo, campaign):
+    """Days of the campaign's baseline (BASELINE_WEEKS in the outcome table; one pre window if absent)."""
+    if "BASELINE_WEEKS" in uo.columns:
+        weeks = uo.loc[uo["CAMPAIGN"] == campaign, "BASELINE_WEEKS"]
+        if len(weeks):
+            return 7 * int(weeks.iloc[0])
+    return 7 * Config.pre_window_weeks
+
+
 def _comparison_rows(
     campaign, windows, episodes, uo, linked_campaigns_by_hh, never_linked_hh,
-    days_before_start: int = 7 * Config.pre_period_weeks,
+    days_before_start: int | None = None,
     days_after_end: int = 0,
 ):
     """
     Treated and control rows of one campaign for a comparison over the span from
     days_before_start before the campaign's start to days_after_end after its end.
 
-    The defaults are the span of the sales lift: the pre window, where the
-    baseline is measured, and the campaign window. A check that also uses earlier
+    The defaults are the span of the sales lift: the baseline (baseline_days)
+    and the campaign window. A check that also uses earlier
     or later windows passes a longer span. A household with another of its own
     campaigns anywhere in the span is left out of both groups: its change between
     those windows would mix this campaign's effect with the other one's (the DiD
@@ -208,6 +221,8 @@ def _comparison_rows(
                  campaign's calendar window, so treated and control cover the
                  identical period.
     """
+    if days_before_start is None:
+        days_before_start = baseline_days(uo, campaign)
     c_start, c_end = windows.loc[campaign, ["START_DAY", "END_DAY"]]
     span_start, span_end = c_start - days_before_start, c_end + days_after_end
 
@@ -237,12 +252,13 @@ def run_campaign_did(
     universal_outcomes: pd.DataFrame,
     outcome_col: str = "Y_ELIGIBLE_SALES",
     baseline_col: str = "Y_BASELINE_ELIGIBLE_SALES",
-    days_before_start: int = 7 * Config.pre_period_weeks,
+    days_before_start: int | None = None,
 ) -> pd.DataFrame:
     """
     For each campaign:
       1. Treated and control households from _comparison_rows, clean from
-         days_before_start before the start to the end of the campaign, with
+         days_before_start before the start (by default the start of the
+         baseline) to the end of the campaign, with
          both columns observed (a column of a window the household was not in
          the panel for is NaN).
       2. DiD estimate = mean change of the treated households - mean change of the
@@ -407,7 +423,7 @@ def run_placebo_null(
     baseline_col: str = "Y_BASELINE_ELIGIBLE_SALES",
     n_draws_per_campaign: int = 2000,
     seed: int = 42,
-    days_before_start: int = 7 * Config.pre_period_weeks,
+    days_before_start: int | None = None,
 ) -> pd.DataFrame:
     """
     Where run_campaign_did's estimate sits when nothing happened.
@@ -552,6 +568,193 @@ def run_level_adjusted_did(
     return pd.DataFrame(rows, columns=["CAMPAIGN", "ADJUSTED_DID_PER_WEEK", "ADJUSTED_SE_PER_WEEK"])
 
 
+def _mean_covariance(changes):
+    """
+    Covariance matrix of the column means of changes (households x windows; NaN
+    where a household is not used for that window). The households of a farther
+    window are a subset of those of a nearer one, so the covariance of two
+    means is the households' covariance over the farther window's households
+    divided by the larger count.
+    """
+    n = (~np.isnan(changes)).sum(axis=0)
+    m = changes.shape[1]
+    cov = np.empty((m, m))
+    for j in range(m):
+        for k in range(j, m):
+            both = ~np.isnan(changes[:, j]) & ~np.isnan(changes[:, k])
+            x, y = changes[both, j], changes[both, k]
+            cov[j, k] = cov[k, j] = (
+                ((x - x.mean()) * (y - y.mean())).sum() / (both.sum() - 1) / max(n[j], n[k])
+            )
+    return cov
+
+
+def _joint_did(changes_treated, changes_control):
+    """Per-window DiDs, their covariance and the Wald statistic of all being 0."""
+    did = np.nanmean(changes_treated, axis=0) - np.nanmean(changes_control, axis=0)
+    cov = _mean_covariance(changes_treated) + _mean_covariance(changes_control)
+    return did, cov, float(did @ np.linalg.pinv(cov) @ did)
+
+
+def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, seed=42, min_households=10,
+                      window_weeks=Config.pre_window_weeks):
+    """
+    Pre-trend test of the sales lift over several windows before the baseline.
+
+    For each campaign with a direct estimate, the windows of window_weeks before
+    its baseline, as many as cover the campaign's length (pretrend_window_count):
+    the DiD assumes the treated-control gap of the baseline holds over the
+    campaign, so the test checks that it held over as long a stretch before it.
+    For each window, the DiD of its eligible spend against the baseline (scaled
+    like the lift, per household-week) is the change of the treated-control gap
+    from that window to the baseline; without a trend every one is near 0.
+
+    Each window uses the households of the lift's estimate that also had no other
+    campaign of their own back to that window and were in the panel then; with
+    fewer than min_households of them on either side it is left out, and so are
+    the windows before it. A campaign with no window left is not tested (NaN),
+    and its estimate stands.
+
+    The windows are tested together: a Wald statistic of all the window DiDs,
+    with their covariance (the same households appear in several windows),
+    against its placebo null, the same statistic on fake treated groups drawn
+    from the controls (as run_placebo_null). With one window this is the
+    two-sided placebo test of that window's DiD.
+
+    A failed test means the groups were already moving apart, so the lift is not
+    reliable. The estimate is not corrected with the trend: targeted households
+    were picked on their past buying and drift back towards the controls at a
+    pace that slows and stops, so continuing a line through the campaign weeks
+    would make up a lift or a loss.
+
+    Returns (one row per tested campaign: CAMPAIGN, PRETREND_WINDOWS,
+    PRETREND_WALD, PRETREND_P_VALUE, PRETREND_LARGEST_PER_WEEK (the window DiD
+    largest in size); one row per window: CAMPAIGN, WINDOW_START_WEEK,
+    WINDOW_END_WEEK (weeks relative to the start), GAP_CHANGE_PER_WEEK, SE_PER_WEEK,
+    N_TREATED, N_CONTROL; placebo draws: CAMPAIGN, PLACEBO_WALD).
+    """
+    log.info("Pre-trend test: the treated-control gap in the windows before the baseline against the baseline")
+    rng = np.random.default_rng(seed)
+    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
+    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
+    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    window_days = 7 * window_weeks
+
+    tests, by_window, draws = [], [], []
+    for campaign in windows.index:
+        duration_days = windows.loc[campaign, "DURATION_DAYS"]
+        duration_weeks = max(duration_days / 7.0, 1e-9)
+        args = (campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh)
+        treated_rows, control_rows = _comparison_rows(*args)
+        treated_rows = treated_rows.dropna(subset=["Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES"])
+        control_rows = control_rows.dropna(subset=["Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES"])
+        if len(treated_rows) < min_households or len(control_rows) < min_households:
+            continue  # no direct estimate to test
+
+        n_baseline = baseline_days(universal_outcomes, campaign) // window_days
+        columns_t, columns_c, spans = [], [], []
+        for k in range(n_baseline + 1, n_baseline + pretrend_window_count(duration_days, window_weeks) + 1):
+            col = pre_window_column(k)
+            if col not in universal_outcomes.columns:
+                break
+            clean_t, clean_c = (set(rows["HOUSEHOLD_KEY"]) for rows in _comparison_rows(*args, k * window_days))
+            change = []
+            for rows, clean in ((treated_rows, clean_t), (control_rows, clean_c)):
+                used = rows["HOUSEHOLD_KEY"].isin(clean) & rows[col].notna()
+                change.append(((rows[col] - rows["Y_BASELINE_ELIGIBLE_SALES"]) / duration_weeks)
+                              .where(used).to_numpy())
+            if min((~np.isnan(change[0])).sum(), (~np.isnan(change[1])).sum()) < min_households:
+                break
+            columns_t.append(change[0]); columns_c.append(change[1])
+            spans.append((-k * window_weeks, -(k - 1) * window_weeks))
+        if not spans:
+            tests.append({"CAMPAIGN": campaign, "PRETREND_WINDOWS": 0})
+            continue
+
+        changes_t, changes_c = np.column_stack(columns_t), np.column_stack(columns_c)
+        did, cov, wald = _joint_did(changes_t, changes_c)
+        for j, (first_week, last_week) in enumerate(spans):
+            by_window.append({
+                "CAMPAIGN": campaign, "WINDOW_START_WEEK": first_week, "WINDOW_END_WEEK": last_week,
+                "GAP_CHANGE_PER_WEEK": did[j], "SE_PER_WEEK": np.sqrt(cov[j, j]),
+                "N_TREATED": int((~np.isnan(changes_t[:, j])).sum()),
+                "N_CONTROL": int((~np.isnan(changes_c[:, j])).sum()),
+            })
+
+        n_fake_treated = min(len(changes_t), len(changes_c) // 2)
+        null = []
+        for _ in range(n_draws_per_campaign):
+            order = rng.permutation(len(changes_c))
+            fake_t, fake_c = changes_c[order[:n_fake_treated]], changes_c[order[n_fake_treated:]]
+            if min((~np.isnan(fake_t)).sum(axis=0).min(), (~np.isnan(fake_c)).sum(axis=0).min()) < 2:
+                continue
+            null.append(_joint_did(fake_t, fake_c)[2])
+        null = np.asarray(null)
+        draws.append(pd.DataFrame({"CAMPAIGN": campaign, "PLACEBO_WALD": null}))
+        tests.append({
+            "CAMPAIGN": campaign, "PRETREND_WINDOWS": len(spans), "PRETREND_WALD": wald,
+            "PRETREND_P_VALUE": (1 + np.sum(null >= wald)) / (len(null) + 1),
+            "PRETREND_LARGEST_PER_WEEK": did[np.argmax(np.abs(did))],
+        })
+
+    tests = pd.DataFrame(tests, columns=["CAMPAIGN", "PRETREND_WINDOWS", "PRETREND_WALD", "PRETREND_P_VALUE",
+                                         "PRETREND_LARGEST_PER_WEEK"])
+    by_window = pd.DataFrame(by_window, columns=["CAMPAIGN", "WINDOW_START_WEEK", "WINDOW_END_WEEK",
+                                                 "GAP_CHANGE_PER_WEEK", "SE_PER_WEEK", "N_TREATED", "N_CONTROL"])
+    draws = pd.concat(draws, ignore_index=True) if draws else pd.DataFrame(columns=["CAMPAIGN", "PLACEBO_WALD"])
+    log.info(f"Pre-trend windows per tested campaign: "
+             f"{tests['PRETREND_WINDOWS'].value_counts().sort_index().to_dict()}")
+    return tests, by_window, draws
+
+
+def holm_adjust(p_values: pd.Series) -> pd.Series:
+    """Holm step-down adjusted p-values (family = the series passed)."""
+    p = p_values.dropna().sort_values()
+    n = len(p)
+    adjusted = np.maximum.accumulate([min(1.0, (n - i) * value) for i, value in enumerate(p)])
+    return pd.Series(adjusted, index=p.index).reindex(p_values.index)
+
+
+def run_baseline_sensitivity(episodes, universal_outcomes, baseline_weeks=(4, 8, 12), n_draws_per_campaign=2000,
+                             window_weeks=Config.pre_window_weeks):
+    """
+    The sales lift of every campaign with baselines of other lengths: the DiD of
+    run_campaign_did (not shrunk), its placebo p-value (run_placebo_null) and the
+    Holm-adjusted p-value over the campaigns estimable with that baseline. A
+    baseline is the mean of the nearest windows of window_weeks before the start;
+    each length keeps the households clean of other campaigns over it, so longer
+    baselines may leave fewer households, or too few to estimate (NaN). Households
+    are those of the outcome table, in the panel over the campaign's own baseline.
+
+    Returns one row per campaign and length: CAMPAIGN, BASELINE_WEEKS,
+    IS_MAIN_BASELINE, N_TREATED, N_CONTROL, DID_ESTIMATE_PER_WEEK, SE_PER_WEEK,
+    PLACEBO_P_VALUE, LIFT_P_HOLM.
+    """
+    main = universal_outcomes.groupby("CAMPAIGN")["BASELINE_WEEKS"].first()
+    rows = []
+    for weeks in baseline_weeks:
+        n_windows = weeks // window_weeks
+        columns = [pre_window_column(k) for k in range(1, n_windows + 1)]
+        uo = universal_outcomes.assign(
+            BASELINE_WEEKS=weeks,
+            Y_BASELINE_ELIGIBLE_SALES=universal_outcomes[columns].mean(axis=1, skipna=False),
+        )
+        log.info(f"Baseline sensitivity: {weeks} weeks")
+        result = run_campaign_did(episodes, uo)
+        draws = run_placebo_null(episodes, uo, n_draws_per_campaign=n_draws_per_campaign)
+        result = result.set_index("CAMPAIGN")
+        p = placebo_p_values(result["DID_ESTIMATE_PER_WEEK"] / result["SE_PER_WEEK"], draws)
+        result["PLACEBO_P_VALUE"] = p
+        result["LIFT_P_HOLM"] = holm_adjust(p)
+        result["BASELINE_WEEKS"] = weeks
+        rows.append(result.reset_index())
+    out = pd.concat(rows, ignore_index=True)
+    out["IS_MAIN_BASELINE"] = out["CAMPAIGN"].map(main) == out["BASELINE_WEEKS"]
+    return out[["CAMPAIGN", "BASELINE_WEEKS", "IS_MAIN_BASELINE", "N_TREATED", "N_CONTROL",
+                "DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK", "PLACEBO_P_VALUE", "LIFT_P_HOLM"]].sort_values(
+        ["CAMPAIGN", "BASELINE_WEEKS"]).reset_index(drop=True)
+
+
 def add_reliability_checks(pooled_results, did_results, episodes, universal_outcomes):
     """
     Adds the checks every direct estimate gets, as separate questions:
@@ -560,15 +763,14 @@ def add_reliability_checks(pooled_results, did_results, episodes, universal_outc
         by its SE, outside the placebo null of the same ratio (run_placebo_null)?
         If not, this comparison measured no signal, which is not the same as
         showing there is no effect.
-      Falsification -- PRETREND_DID_PER_WEEK, PRETREND_P_VALUE, PASSES_PRETREND.
-        The whole design is rerun with a fake start date one pre window earlier:
-        the pre window plays the campaign window and the window before it plays
-        the baseline. Nothing was launched then, so an estimate outside its own
-        placebo null means treated and control households were already moving
-        apart, and the real estimate is not reliable whatever its sign. It runs
-        on the households of the real estimate that also had no other campaign
-        of their own in that earlier window; with fewer than 10 of them on
-        either side the campaign is not tested (NaN), and its estimate stands.
+      Falsification -- PRETREND_WINDOWS, PRETREND_P_VALUE, PRETREND_LARGEST_PER_WEEK,
+        PASSES_PRETREND. Did the treated-control gap stay where it was in the
+        baseline over the windows before it (run_pretrend_test)? Nothing was
+        launched then, so a gap that moved beyond its placebo null means treated
+        and control households were already moving apart, and the real estimate
+        is not reliable whatever its sign. A campaign with too few households
+        clean of other campaigns in those windows is not tested (NaN), and its
+        estimate stands.
       Robustness -- ADJUSTED_DID_PER_WEEK, ADJUSTED_SE_PER_WEEK. The same DiD
         adjusted for the households' spend level (run_level_adjusted_did); next
         to DID_ESTIMATE_PER_WEEK it shows whether level-dependent trends move
@@ -577,28 +779,18 @@ def add_reliability_checks(pooled_results, did_results, episodes, universal_outc
     Campaigns without a direct estimate are not tested (NaN / <NA>). With n
     campaigns tested at the 5% level, about 0.05 * n false alarms are expected per
     check.
-    Returns pooled_results with the new columns, and all placebo draws (column TEST).
+    Returns pooled_results with the new columns, all placebo draws (column TEST;
+    the pre-trend draws in PLACEBO_WALD) and the pre-trend DiD of each window.
     """
     lift_draws = run_placebo_null(episodes, universal_outcomes)
     did = did_results.set_index("CAMPAIGN")
     lift_t = did["DID_ESTIMATE_PER_WEEK"] / did["SE_PER_WEEK"]
-
-    pretrend_cols = {
-        "outcome_col": "Y_BASELINE_ELIGIBLE_SALES",
-        "baseline_col": "Y_EARLY_BASELINE_ELIGIBLE_SALES",
-        "days_before_start": 2 * 7 * Config.pre_period_weeks,
-    }
-    log.info("Pre-trend test: rerunning the DiD with a fake start date one pre window earlier")
-    pretrend_results = run_campaign_did(episodes, universal_outcomes, **pretrend_cols)
-    pretrend_draws = run_placebo_null(episodes, universal_outcomes, **pretrend_cols)
-    pretrend = pretrend_results.set_index("CAMPAIGN")["DID_ESTIMATE_PER_WEEK"]
-    pretrend_t = pretrend / pretrend_results.set_index("CAMPAIGN")["SE_PER_WEEK"]
+    pretrend, pretrend_by_window, pretrend_draws = run_pretrend_test(episodes, universal_outcomes)
 
     out = pooled_results.copy()
     out["PLACEBO_P_VALUE"] = out["CAMPAIGN"].map(placebo_p_values(lift_t, lift_draws))
     out["LIFT_DETECTED"] = (out["PLACEBO_P_VALUE"] < 0.05).astype("boolean").mask(out["PLACEBO_P_VALUE"].isna())
-    out["PRETREND_DID_PER_WEEK"] = out["CAMPAIGN"].map(pretrend)
-    out["PRETREND_P_VALUE"] = out["CAMPAIGN"].map(placebo_p_values(pretrend_t, pretrend_draws))
+    out = out.merge(pretrend.drop(columns="PRETREND_WALD"), on="CAMPAIGN", how="left")
     out["PASSES_PRETREND"] = (out["PRETREND_P_VALUE"] >= 0.05).astype("boolean").mask(out["PRETREND_P_VALUE"].isna())
     out = out.merge(run_level_adjusted_did(episodes, universal_outcomes), on="CAMPAIGN", how="left")
 
@@ -614,7 +806,7 @@ def add_reliability_checks(pooled_results, did_results, episodes, universal_outc
     placebo_draws = pd.concat(
         [lift_draws.assign(TEST="lift"), pretrend_draws.assign(TEST="pretrend")], ignore_index=True
     )
-    return out, placebo_draws
+    return out, placebo_draws, pretrend_by_window
 
 
 # --------------------------------------------------------------------------- #
@@ -637,9 +829,10 @@ def run_pipeline(cfg: Config, tables: dict, universal_outcomes: pd.DataFrame) ->
 
     did_results = run_campaign_did(episodes, universal_outcomes)
     pooled_results = pool_campaign_effects(did_results, episodes)
-    pooled_results, placebo_draws = add_reliability_checks(
+    pooled_results, placebo_draws, pretrend_by_window = add_reliability_checks(
         pooled_results, did_results, episodes, universal_outcomes
     )
+    baseline_sensitivity = run_baseline_sensitivity(episodes, universal_outcomes)
 
     return {
         "episodes": episodes_with_outcomes,
@@ -647,4 +840,6 @@ def run_pipeline(cfg: Config, tables: dict, universal_outcomes: pd.DataFrame) ->
         "did_results": did_results,
         "pooled_results": pooled_results,
         "placebo_draws": placebo_draws,
+        "pretrend_by_window": pretrend_by_window,
+        "baseline_sensitivity": baseline_sensitivity,
     }

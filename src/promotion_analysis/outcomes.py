@@ -6,6 +6,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from .config import Config
+
 log = logging.getLogger(__name__)
 
 
@@ -21,6 +23,21 @@ def observed_post_days(campaign_desc, post_windows_by_campaign, last_data_day, d
                                 last_data_day) - end))
         for camp_id, end in ends.items()
     }
+
+
+def pretrend_window_count(duration_days, window_weeks=Config.pre_window_weeks):
+    """
+    How many windows of window_weeks before the baseline the pre-trend test
+    compares with it: enough to cover the campaign's own length. The DiD assumes
+    the treated-control gap of the baseline holds over the campaign weeks, so the
+    test checks that it held over as long a stretch before the baseline.
+    """
+    return max(1, int(np.ceil(duration_days / (7 * window_weeks))))
+
+
+def pre_window_column(k):
+    """Column of eligible spend in the k-th window before the start (k = 1 is the nearest)."""
+    return f"Y_PRE_WINDOW_{k}_ELIGIBLE_SALES"
 
 
 def fake_date_windows(start, end, post_days, pre_days):
@@ -42,7 +59,8 @@ def build_universal_outcomes(
     cfg,
     tables,
     post_windows_by_campaign: dict | None = None,   # {CAMPAIGN: weeks}, e.g. campaign_post_windows
-    pre_period_weeks: int = 4,
+    baseline_weeks_by_campaign: dict | None = None,  # {CAMPAIGN: weeks}, e.g. campaign_baseline_weeks
+    window_weeks: int = Config.pre_window_weeks,
     default_post_weeks: int = 4,
     exit_unseen_days: int = 28,
 ) -> pd.DataFrame:
@@ -55,11 +73,11 @@ def build_universal_outcomes(
     category minus the eligible products.
 
     Rows: a household has a row for a campaign if it was in the panel over the
-    windows the sales lift uses, from the start of the pre window to the end of
-    the campaign. Columns of a window outside that span (the window before the
-    pre window, the post window, the fake-date windows) are NaN for a household
-    not in the panel over it, so each check drops only the households it cannot
-    use, and the sales lift keeps them. A household is in the panel from
+    windows the sales lift uses, from the start of the pre window (the baseline)
+    to the end of the campaign. Columns of a window outside that span (the
+    windows before the baseline, the post window, the fake-date windows) are NaN
+    for a household not in the panel over it, so each check drops only the
+    households it cannot use, and the sales lift keeps them. A household is in the panel from
     its first purchase to its last; one whose last purchase falls in the final
     exit_unseen_days of data may still be in it at the end, so it is taken to be.
     Spend a household in the panel did not have counts as zero. So the rows do not
@@ -89,7 +107,10 @@ def build_universal_outcomes(
       Y_RIVAL_SALES             : spend on rival products; its change is the
                                   cannibalization (a fall) or halo (a rise).
 
-    Pre window (pre_period_weeks before the start). Baselines are converted to a
+    BASELINE_WEEKS: the campaign's baseline length (baseline_weeks_by_campaign,
+    one window of window_weeks if not given), the same on every row of the campaign.
+
+    Pre window (the BASELINE_WEEKS before the start). Baselines are converted to a
     weekly rate and scaled to the length of the window they are compared with,
     so outcome - baseline is a like-for-like change:
       Y_BASELINE_ELIGIBLE_SALES, Y_BASELINE_ELIGIBLE_UNITS,
@@ -98,10 +119,16 @@ def build_universal_outcomes(
       Y_BASELINE_RIVAL_SALES    : baselines of the campaign-window outcomes above.
       Y_BASELINE_POST_CATEGORY_SALES : category spend, scaled to the post window.
 
-    Window before the pre window, for the pre-trend test of the sales lift (fake
-    start date one pre window earlier) and as the spend level of the level-adjusted
-    DiD (NaN for a household not in the panel over that window):
-      Y_EARLY_BASELINE_ELIGIBLE_SALES
+    Windows of window_weeks before the start, for the pre-trend test of the sales
+    lift (run_pretrend_test) and the baseline-length sensitivity, each scaled like
+    the baselines (NaN for a household not in the panel from the window's start):
+      Y_PRE_WINDOW_k_ELIGIBLE_SALES (pre_window_column(k); k = 1 is the nearest),
+                                  for k up to what any campaign's baseline, its
+                                  pre-trend windows (pretrend_window_count) and the
+                                  longest baseline the sensitivity uses need.
+      Y_EARLY_BASELINE_ELIGIBLE_SALES : eligible spend in the stretch of baseline
+                                  length right before the baseline, the spend level of
+                                  the level-adjusted DiD (NaN if not in the panel then).
 
     Post window (from post_windows_by_campaign, cut at the last day of data):
       Y_POST_CATEGORY_SALES     : category spend after the campaign. A fall
@@ -138,16 +165,25 @@ def build_universal_outcomes(
         post_windows_by_campaign = {}
     post_days = observed_post_days(campaign_desc, post_windows_by_campaign, tables["last_data_day"],
                                    default_post_weeks)
-    pre_days = pre_period_weeks * 7
+    baseline_weeks = {c: int((baseline_weeks_by_campaign or {}).get(c, window_weeks)) for c in windows}
+    pre_days = {c: 7 * baseline_weeks[c] for c in windows}
+    window_days = 7 * window_weeks
+    n_windows = max(
+        max(baseline_weeks[c] // window_weeks
+            + max(pretrend_window_count(b["END_DAY"] - b["START_DAY"] + 1, window_weeks),
+                  baseline_weeks[c] // window_weeks)
+            for c, b in windows.items()),
+        Config.max_baseline_weeks // window_weeks,
+    )
+    PRE_WINDOW_KEYS = [pre_window_column(k) for k in range(1, n_windows + 1)]
 
-    fake_windows = {camp_id: fake_date_windows(b["START_DAY"], b["END_DAY"], post_days[camp_id], pre_days)
+    fake_windows = {camp_id: fake_date_windows(b["START_DAY"], b["END_DAY"], post_days[camp_id], pre_days[camp_id])
                     for camp_id, b in windows.items()}
 
     outcomes = {}
-    early_outcomes = {}
+    pre_window_outcomes = {}
     fake_outcomes = {}
     first_purchase_day, last_purchase_day = {}, {}
-    EARLY_KEYS = ["Y_EARLY_BASELINE_ELIGIBLE_SALES"]
     FAKE_KEYS = ["Y_FAKE_RIVAL_SALES", "Y_FAKE_BASELINE_RIVAL_SALES",
                  "Y_FAKE_POST_CATEGORY_SALES", "Y_FAKE_BASELINE_POST_CATEGORY_SALES"]
     BASELINE_KEYS = {
@@ -170,10 +206,10 @@ def build_universal_outcomes(
             outcomes[key] = {k: 0.0 for k in METRIC_KEYS}
         return outcomes[key]
 
-    def _init_early(key):
-        if key not in early_outcomes:
-            early_outcomes[key] = dict.fromkeys(EARLY_KEYS, 0.0)
-        return early_outcomes[key]
+    def _init_pre_window(key):
+        if key not in pre_window_outcomes:
+            pre_window_outcomes[key] = dict.fromkeys(PRE_WINDOW_KEYS, 0.0)
+        return pre_window_outcomes[key]
 
     def _init_fake(key):
         if key not in fake_outcomes:
@@ -201,12 +237,12 @@ def build_universal_outcomes(
 
         for camp_id, bounds in windows.items():
             start, end = bounds["START_DAY"], bounds["END_DAY"]
-            pre_start = start - pre_days
-            early_start = pre_start - pre_days
+            pre_start = start - pre_days[camp_id]
             post_end = end + post_days[camp_id]
             fake = fake_windows[camp_id]
 
-            sub = chunk[(chunk["DAY"] >= min(early_start, fake["pre_start"])) & (chunk["DAY"] <= post_end)]
+            sub = chunk[(chunk["DAY"] >= min(start - n_windows * window_days, fake["pre_start"]))
+                        & (chunk["DAY"] <= post_end)]
             if sub.empty:
                 continue
 
@@ -216,9 +252,10 @@ def build_universal_outcomes(
             in_category = is_elig | sub["COMMODITY_DESC"].isin(elig_commodities)
             is_rival = in_category & ~is_elig
 
-            # --- Window before the pre window, for the pre-trend test ---
-            in_early = (sub["DAY"] >= early_start) & (sub["DAY"] < pre_start)
-            _add(_init_early, camp_id, sub[in_early & is_elig], "Y_EARLY_BASELINE_ELIGIBLE_SALES")
+            # --- Windows before the start, for the pre-trend test and the level ---
+            window_no = (start - 1 - sub["DAY"]) // window_days + 1
+            for k, key in enumerate(PRE_WINDOW_KEYS, start=1):
+                _add(_init_pre_window, camp_id, sub[(window_no == k) & is_elig], key)
 
             # --- Pre-campaign window (totals here, rescaled after the loop) ---
             in_pre = (sub["DAY"] >= pre_start) & (sub["DAY"] < start)
@@ -268,31 +305,36 @@ def build_universal_outcomes(
 
     # Pre-window totals -> weekly rate -> length of the window they are compared with.
     campaign_weeks = {c: (b["END_DAY"] - b["START_DAY"] + 1) / 7 for c, b in windows.items()}
-    to_campaign_scale = [*BASELINE_KEYS, "Y_BASELINE_RIVAL_SALES", *EARLY_KEYS]
+    to_campaign_scale = [*BASELINE_KEYS, "Y_BASELINE_RIVAL_SALES"]
     POST_KEYS = ["Y_POST_CATEGORY_SALES", "Y_BASELINE_POST_CATEGORY_SALES"]
     records = []
     for camp_id, b in windows.items():
-        pre_start, early_start = b["START_DAY"] - pre_days, b["START_DAY"] - 2 * pre_days
+        pre_start = b["START_DAY"] - pre_days[camp_id]
         post_end = b["END_DAY"] + post_days[camp_id]
         post_weeks = post_days[camp_id] / 7
+        n_baseline = baseline_weeks[camp_id] // window_weeks
         fake = fake_windows[camp_id]
         for hh in sorted(first_purchase_day):
             if not _in_panel(hh, pre_start, b["END_DAY"]):
                 continue
-            metrics = dict(outcomes.get((hh, camp_id), dict.fromkeys(METRIC_KEYS, 0.0)))
-            metrics.update(early_outcomes.get((hh, camp_id), dict.fromkeys(EARLY_KEYS, 0.0)))
+            metrics = {"BASELINE_WEEKS": baseline_weeks[camp_id]}
+            metrics.update(outcomes.get((hh, camp_id), dict.fromkeys(METRIC_KEYS, 0.0)))
             for key in to_campaign_scale:
-                metrics[key] *= campaign_weeks[camp_id] / pre_period_weeks
-            metrics["Y_BASELINE_POST_CATEGORY_SALES"] *= post_weeks / pre_period_weeks
-            if not _in_panel(hh, early_start, b["END_DAY"]):
-                metrics.update(dict.fromkeys(EARLY_KEYS, np.nan))
+                metrics[key] *= campaign_weeks[camp_id] / baseline_weeks[camp_id]
+            metrics["Y_BASELINE_POST_CATEGORY_SALES"] *= post_weeks / baseline_weeks[camp_id]
+            pre_window = pre_window_outcomes.get((hh, camp_id), dict.fromkeys(PRE_WINDOW_KEYS, 0.0))
+            for k, key in enumerate(PRE_WINDOW_KEYS, start=1):
+                in_panel = _in_panel(hh, b["START_DAY"] - k * window_days, b["END_DAY"])
+                metrics[key] = pre_window[key] * campaign_weeks[camp_id] / window_weeks if in_panel else np.nan
+            metrics["Y_EARLY_BASELINE_ELIGIBLE_SALES"] = np.mean(
+                [metrics[key] for key in PRE_WINDOW_KEYS[n_baseline:2 * n_baseline]])
             if not _in_panel(hh, pre_start, post_end):
                 metrics.update(dict.fromkeys(POST_KEYS, np.nan))
 
             if _in_panel(hh, fake["pre_start"], fake["post_end"]):
                 fake_metrics = dict(fake_outcomes.get((hh, camp_id), dict.fromkeys(FAKE_KEYS, 0.0)))
-                fake_metrics["Y_FAKE_BASELINE_RIVAL_SALES"] *= campaign_weeks[camp_id] / pre_period_weeks
-                fake_metrics["Y_FAKE_BASELINE_POST_CATEGORY_SALES"] *= post_weeks / pre_period_weeks
+                fake_metrics["Y_FAKE_BASELINE_RIVAL_SALES"] *= campaign_weeks[camp_id] / baseline_weeks[camp_id]
+                fake_metrics["Y_FAKE_BASELINE_POST_CATEGORY_SALES"] *= post_weeks / baseline_weeks[camp_id]
                 metrics.update(fake_metrics)
             else:
                 metrics.update(dict.fromkeys(FAKE_KEYS, np.nan))

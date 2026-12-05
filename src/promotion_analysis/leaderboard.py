@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .did import _comparison_rows
+from .did import _comparison_rows, holm_adjust
 
 
 # --------------------------------------------------------------------------- #
@@ -35,14 +35,6 @@ LIKELY_LOSS = "LIKELY LOSS -- not significant after Holm correction"
 PROFIT_VERDICTS = (CONFIRMED_PROFIT, LIKELY_PROFIT)
 
 
-def holm_adjust(p_values: pd.Series) -> pd.Series:
-    """Holm step-down adjusted p-values (family = the series passed)."""
-    p = p_values.dropna().sort_values()
-    n = len(p)
-    adjusted = np.maximum.accumulate([min(1.0, (n - i) * value) for i, value in enumerate(p)])
-    return pd.Series(adjusted, index=p.index).reindex(p_values.index)
-
-
 def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summary, margin_econ, fake_date_checks):
     """
     One row per campaign with a VERDICT (see the notes above), and next to it
@@ -58,7 +50,7 @@ def build_master_leaderboard(pooled_results, roi_intervals, post_selection_summa
     """
     df = pooled_results[[
         "CAMPAIGN", "N_TREATED", "N_CONTROL", "IS_DIRECT_ESTIMATE", "SHRUNK_ESTIMATE_PER_WEEK",
-        "PLACEBO_P_VALUE", "LIFT_DETECTED", "PRETREND_P_VALUE", "PASSES_PRETREND",
+        "PLACEBO_P_VALUE", "LIFT_DETECTED", "PRETREND_WINDOWS", "PRETREND_P_VALUE", "PASSES_PRETREND",
     ]].copy()
     df = df.rename(columns={"SHRUNK_ESTIMATE_PER_WEEK": "SALES_LIFT_PER_WEEK"})
 
@@ -127,8 +119,8 @@ def add_campaign_totals(master_leaderboard, pooled_results, episodes, universal_
     Campaign totals: the per-week estimates times the clean treated households
     measured (N_TREATED) and the campaign's weeks in the data. The DiD
     identifies the effect on those households only; targeted households that
-    also had another campaign in the four weeks before or during are not
-    counted (N_NOT_MEASURED), because their change mixes two campaigns.
+    also had another campaign in the baseline weeks before it or during it are
+    not counted (N_NOT_MEASURED), because their change mixes two campaigns.
 
       N_TREATED_REDEEMED : how many of the households measured redeemed a coupon
                          of the campaign (episodes' REDEEMED). Read next to the
