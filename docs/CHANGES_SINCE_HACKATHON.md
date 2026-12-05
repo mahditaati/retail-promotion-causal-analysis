@@ -95,6 +95,10 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
 - **"No detectable lift" did not say how much could be detected.** Each verdict now has the
   smallest lift and profit its comparison detects with 80% power; in 8 of 13 campaigns that lift
   is half the baseline spend or more. (`b8016d7`)
+- **In-store display and mailer were not looked at.** They are store-wide, and their
+  change from the baseline to the campaign weeks was the same for targeted and control
+  households (within half a percentage point of the coupon products); adjusting the lifts
+  for it moves none by more than 0.1 standard errors. (`4481d90`)
 
 ## Cannibalization and pulled-forward demand
 
@@ -141,6 +145,10 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
   whether the segments differ at all; none do. The recommendation is a randomized test of the one
   campaign with a lift and a profit interval above 0, with expected numbers from the held-out half and a holdout
   sized from the data. (`94ef1b5`)
+- **No channel in the patterns.** Campaigns are now also grouped by how much the retailer
+  raised display and mailer support of the coupon products during the campaign. Those that
+  raised it more pooled a profit interval above zero, but the two groups do not differ
+  (p 0.10), so it is not recommended. (`4481d90`)
 - **No answer on which customers to target.** Within each campaign, lighter and heavier buyers
   of its coupon products (split on their spend before the baseline) now get their own lift,
   profit and pre-trend test, and the profit difference between them is tested. It could be
