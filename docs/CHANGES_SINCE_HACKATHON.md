@@ -13,9 +13,9 @@ the checks.
 |---|---|---|
 | Campaigns with an estimate of their own | 28 of 30 | 13 of 30 |
 | Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 confirmed profit (on 13 households), 10 no detectable lift, 1 inconclusive, 1 fails the pre-trend test, 17 not estimable |
-| Campaign 18, sales lift ($ per household-week) | 15.15 | 0.08 (shrunk); its own DiD is -0.18 |
-| Campaign 13, sales lift | 10.60 | 0.06 (shrunk); its own DiD is -0.84 |
-| Campaign 8, sales lift | 7.26 | 0.06 (shrunk); its own DiD is -0.46 |
+| Campaign 18, sales lift ($ per household-week) | 15.15 | 0.13 (shrunk); its own DiD is -0.18 |
+| Campaign 13, sales lift | 10.60 | 0.11 (shrunk); its own DiD is -0.84 |
+| Campaign 8, sales lift | 7.26 | 0.11 (shrunk); its own DiD is -0.46 |
 
 The large lifts of the submission came from overlapping campaigns, from comparing unlike
 quantities and from the choice of control households, not from the campaigns. With those fixed,
