@@ -145,6 +145,9 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
   whether the segments differ at all; none do. The recommendation is a randomized test of the one
   campaign with a lift and a profit interval above 0, with expected numbers from the held-out half and a holdout
   sized from the data. (`94ef1b5`)
+- **Five pattern dimensions were each tested at 5%.** One of them would fall below that by
+  chance about one time in four; the dimensions now get a Holm correction. No result changes.
+  (`1e41ad1`)
 - **No channel in the patterns.** Campaigns are now also grouped by how much the retailer
   raised display and mailer support of the coupon products during the campaign. Those that
   raised it more pooled a profit interval above zero, but the two groups do not differ
@@ -166,6 +169,8 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
 - Dead code, repeated work and stale comments removed; the outcome table is built once
   (`0ef0195`, `75c6e92`). Campaigns without a profit no longer get a profit sign (`51b96e8`).
 - Markdown narrative added (`ba7f58a`).
+- The comparison groups and the profit formula are built in one place each, instead of being
+  rewritten in every module that uses them (`aead685`).
 - The functions moved into a package, `src/promotion_analysis/`, with tests, including a DiD
   run on synthetic households whose effect is known (`f3a8f3e`).
 - A results page with figures, `reports/results.md` (`3cf11f3`).
