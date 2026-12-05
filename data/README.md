@@ -19,7 +19,7 @@ https://www.dunnhumby.com/source-files/
 | `coupon_redempt.csv` | 2,318 | Coupon redemptions |
 | `product.csv` | 92,353 | Department, commodity and brand of each product |
 | `hh_demographic.csv` | 801 | Demographics for a subset of households |
-| `causal_data.csv` | 36,786,524 | In-store display and mailer flags (not used by the notebook, about 660 MB) |
+| `causal_data.csv` | 36,786,524 | In-store display and mailer flags, about 660 MB; optional: without it the notebook skips the display and mailer check and the channel pattern |
 
 ## Checking your download
 

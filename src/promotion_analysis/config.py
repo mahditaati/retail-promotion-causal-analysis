@@ -15,6 +15,7 @@ class Config:
     product_file: str = "product.csv"
     hh_demographic_file: str = "hh_demographic.csv"
     transaction_file: str = "transaction_data.csv"
+    causal_file: str = "causal_data.csv"
 
     # Analysis parameters -- these are choices, not facts from the files.
     # State them explicitly so they're easy to challenge/change.
@@ -36,4 +37,5 @@ class Config:
             "product": self.data_dir / self.product_file,
             "hh_demographic": self.data_dir / self.hh_demographic_file,
             "transaction": self.data_dir / self.transaction_file,
+            "causal": self.data_dir / self.causal_file,
         }

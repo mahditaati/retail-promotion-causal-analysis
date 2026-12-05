@@ -20,8 +20,8 @@ What changed since then, and why, is in [`docs/CHANGES_SINCE_HACKATHON.md`](docs
   of which 7 bought the coupon products during the campaign and 2 redeemed a coupon.
 - Pooled over the 12 campaigns that pass the pre-trend test, the effect is close to zero:
   profit 0.03 $ per household-week (95% CI −0.003 to 0.07).
-- Campaign type, coupon depth, department and duration do not separate good campaigns
-  from bad ones.
+- Campaign type, coupon depth, department, duration and the rise in display and mailer
+  support do not separate good campaigns from bad ones.
 - Most comparisons are small: in 8 of the 13 the smallest lift they could detect is half
   the baseline spend or more, so "no detectable lift" there does not mean no lift.
 - Recommendation: re-test campaign 19's mechanic with a randomized 20% holdout before
@@ -47,7 +47,7 @@ For each campaign:
 4. Which kinds of campaigns worked better, and what should run next?
 
 Not attempted: differences between kinds of households beyond lighter and heavier buyers of
-a campaign's products, calendar timing, channel (the display and mailer file is not used),
+a campaign's products, calendar timing (the data numbers days but gives no dates),
 and a budget split across campaigns; with one campaign showing a lift there is nothing to
 split a budget over.
 
@@ -68,7 +68,7 @@ The data is not included here. See [`data/README.md`](data/README.md) for where 
 | Pooling | Campaign estimates are partially pooled within campaign type (empirical Bayes, DerSimonian-Laird), so small campaigns do not rank high by chance. Campaigns with fewer than 10 clean treated or control households get no estimate and are reported as not estimable. |
 | Checks | Two tests for every campaign with its own estimate. A placebo test runs the same DiD on fake treatment groups drawn from the campaign's control households, to tell a real lift or profit from noise. It compares each estimate divided by its standard error, not the raw estimates: targeted households buy more and vary more than the others, so fake groups of control households would make the noise look smaller than it is. A pre-trend test reruns the whole design with a fake start date four weeks earlier, to catch groups that were already drifting apart. The comparisons on the rest of the category are also rerun at fake dates before the campaign. Every check, like the estimate, leaves out households with another campaign of their own in the weeks it compares; a check with fewer than 10 such households left is reported as not tested. A 50/50 split of households measures the winner's curse: campaigns are ranked on one half, and the top three are re-estimated on the other half, which played no part in choosing them; their lift and profit there are the expected numbers for a campaign picked as best. As a robustness check, each lift is also estimated with an adjustment for the household's spend level in the weeks before the baseline, in case heavy and light shoppers trend differently. |
 | Economics | Shelf price from the sales value plus the loyalty and coupon-match discounts recorded on each purchase, discount depth, break-even lift, incremental profit with bootstrap intervals, and ROI (profit per dollar of discount the retailer pays) with Fieller intervals. ROI is given only where that cost is clearly above 0; where it may be 0 or negative a ratio means nothing, and profit is the number to read. Profit is the retailer's: the margin on the extra spend, valued at shelf price, minus the extra discounts the retailer pays itself (the loyalty-card discount, its match on coupons and coupons on its own brand). Manufacturer coupons are not a cost, because the manufacturer pays them back; the profit if the retailer paid them too is shown as a sensitivity. The change in spend on the rest of the category (cannibalization or a halo) and spend after the campaign are reported but not counted: the same comparisons at fake dates, when nothing ran, find changes as large as the real ones or larger. Gross margin is not in the data and is assumed to be 30% of what the retailer takes in on a product, on average over all its sales. |
-| Decision | A verdict for each campaign; a profit or loss counts as confirmed only if it holds after a Holm correction over the campaigns tested, and as likely otherwise. Next to it, the smallest lift and profit the comparison could detect (80% power). Totals per campaign over the households measured. Patterns by campaign type, coupon depth, department and campaign length, pooled over the campaigns that pass the pre-trend test, with a test of whether the segments differ at all. A recommended next campaign with expected numbers from the held-out half and a randomized holdout sized from the data, and a stop list. |
+| Decision | A verdict for each campaign; a profit or loss counts as confirmed only if it holds after a Holm correction over the campaigns tested, and as likely otherwise. Next to it, the smallest lift and profit the comparison could detect (80% power). Totals per campaign over the households measured. Patterns by campaign type, coupon depth, department, campaign length and the rise in display and mailer support of the coupon products, pooled over the campaigns that pass the pre-trend test, with a test of whether the segments differ at all. A recommended next campaign with expected numbers from the held-out half and a randomized holdout sized from the data, and a stop list. |
 
 Alternatives tried and rejected:
 
@@ -95,8 +95,9 @@ Alternatives tried and rejected:
   the same weeks are left out, because their change mixes two campaigns.
 - **Not in the data:** fixed campaign costs, free goods and stockouts. Stockouts would
   bias the lifts toward zero.
-- **In-store display is not separated from the coupon.** The display and mailer file
-  (`causal_data.csv`) is not used.
+- **In-store display and mailer support is store-wide.** Targeted and control households
+  shop in the same stores, so its change from the baseline to the campaign was the same for
+  both; adjusting the lifts for it moves none by more than 0.1 standard errors.
 - Households in the panel with no trip in a window count as zero spend. Households that
   joined late or left during the weeks compared are not compared; a check that uses
   earlier or later weeks leaves out only the households it cannot use there.

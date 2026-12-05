@@ -1,4 +1,4 @@
-"""Campaign estimates pooled by type, coupon depth, department and duration."""
+"""Campaign estimates pooled by type, coupon depth, department, duration and in-store support."""
 from __future__ import annotations
 
 import logging
@@ -19,7 +19,11 @@ log = logging.getLogger(__name__)
 # Do campaigns of one kind do better than others? Four dimensions: campaign
 # type, coupon depth (share of the shelf price the customer saves on redeemed
 # units), the dominant department of the coupon products (by product count) and
-# duration (split at the median). Only campaigns with their own estimate that
+# duration (split at the median). A fifth, the channel, when the display and
+# mailer file is there: how much the retailer raised display and mailer support
+# of the coupon products during the campaign (instore.campaign_support_rise,
+# split at the median). Calendar timing is not a dimension: the data numbers
+# days but gives no dates. Only campaigns with their own estimate that
 # pass the pre-trend test are used: the others have no reliable number to pool.
 #
 # Within a segment, the campaigns' DiD lifts and bootstrap profits are pooled
@@ -65,7 +69,8 @@ def cochran_q(estimates, ses):
     return q, chi2_sf(q, len(estimates) - 1)
 
 
-def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leaderboard, margin_econ, tables):
+def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leaderboard, margin_econ, tables,
+                                     support_rise=None):
     """
     Returns
       campaign_level_patterns : one row per campaign (all 30) with its estimates,
@@ -77,7 +82,7 @@ def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leade
       pattern_tests           : per dimension, Cochran's Q and p for lift and
                                 profit (do the segments differ?).
     """
-    log.info("Pooling campaign estimates by type, coupon depth, department and duration...")
+    log.info("Pooling campaign estimates by type, coupon depth, department, duration and in-store support...")
     coupon = dedupe_coupon_table(tables["coupon"])
     product = tables["product"]
     campaign_desc = tables["campaign_desc"]
@@ -120,6 +125,16 @@ def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leade
         base["DURATION_DAYS"] <= median_duration, "SHORT (<= median)", "LONG (> median)"
     )
 
+    dimensions = list(PATTERN_DIMENSIONS)
+    if support_rise is not None:
+        base = base.merge(support_rise[["CAMPAIGN", "SUPPORT_RISE"]], on="CAMPAIGN", how="left")
+        median_rise = base["SUPPORT_RISE"].median()
+        base["IN_STORE_SUPPORT_BIN"] = np.where(
+            base["SUPPORT_RISE"] > median_rise, "RAISED MORE (> median)", "RAISED LESS (<= median)"
+        )
+        base.loc[base["SUPPORT_RISE"].isna(), "IN_STORE_SUPPORT_BIN"] = np.nan
+        dimensions.append("IN_STORE_SUPPORT_BIN")
+
     used = base[(base["IS_DIRECT_ESTIMATE"] == 1) & base["PASSES_PRETREND"].fillna(False).astype(bool)]
 
     def _segment_row(dimension, value, sub):
@@ -137,7 +152,7 @@ def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leade
 
     summary_rows = [_segment_row("ALL", "campaigns used", used)]
     test_rows = []
-    for dimension in PATTERN_DIMENSIONS:
+    for dimension in dimensions:
         segments = [_segment_row(dimension, value, sub) for value, sub in used.groupby(dimension, observed=True)]
         summary_rows.extend(segments)
         segments = pd.DataFrame(segments)
