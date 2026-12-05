@@ -33,9 +33,8 @@ log = logging.getLogger(__name__)
 # (segments - 1) degrees of freedom. With a dozen campaigns spread over 2-4
 # segments, one segment's interval clearing 0 is not a pattern on its own.
 #
-# Not covered: differences between kinds of households (for example frequent
-# and occasional shoppers). That needs the DiD within household groups of one
-# campaign, not a comparison across campaigns.
+# Differences between kinds of households need the DiD within household groups
+# of one campaign, not a comparison across campaigns: segments.py.
 
 PATTERN_DIMENSIONS = ["CAMPAIGN_TYPE", "DISCOUNT_DEPTH_BIN", "DOMINANT_DEPARTMENT", "DURATION_BIN"]
 

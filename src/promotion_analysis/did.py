@@ -597,7 +597,7 @@ def _joint_did(changes_treated, changes_control):
 
 
 def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, seed=42, min_households=10,
-                      window_weeks=Config.pre_window_weeks):
+                      window_weeks=Config.pre_window_weeks, campaigns=None, skip_windows=0):
     """
     Pre-trend test of the sales lift over several windows before the baseline.
 
@@ -627,13 +627,20 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
     pace that slows and stops, so continuing a line through the campaign weeks
     would make up a lift or a loss.
 
+    campaigns limits the test to those campaigns (all by default; then the
+    window counts are logged). skip_windows leaves out that many windows right
+    before the baseline and tests the ones after them: households picked on
+    their spend in a window drift back from it by chance, so its gap is no test
+    of the trend (segments.py).
+
     Returns (one row per tested campaign: CAMPAIGN, PRETREND_WINDOWS,
     PRETREND_WALD, PRETREND_P_VALUE, PRETREND_LARGEST_PER_WEEK (the window DiD
     largest in size); one row per window: CAMPAIGN, WINDOW_START_WEEK,
     WINDOW_END_WEEK (weeks relative to the start), GAP_CHANGE_PER_WEEK, SE_PER_WEEK,
     N_TREATED, N_CONTROL; placebo draws: CAMPAIGN, PLACEBO_WALD).
     """
-    log.info("Pre-trend test: the treated-control gap in the windows before the baseline against the baseline")
+    if campaigns is None:
+        log.info("Pre-trend test: the treated-control gap in the windows before the baseline against the baseline")
     rng = np.random.default_rng(seed)
     linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
     never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
@@ -641,7 +648,7 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
     window_days = 7 * window_weeks
 
     tests, by_window, draws = [], [], []
-    for campaign in windows.index:
+    for campaign in windows.index if campaigns is None else campaigns:
         duration_days = windows.loc[campaign, "DURATION_DAYS"]
         duration_weeks = max(duration_days / 7.0, 1e-9)
         args = (campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh)
@@ -653,7 +660,8 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
 
         n_baseline = baseline_days(universal_outcomes, campaign) // window_days
         columns_t, columns_c, spans = [], [], []
-        for k in range(n_baseline + 1, n_baseline + pretrend_window_count(duration_days, window_weeks) + 1):
+        first = n_baseline + skip_windows + 1
+        for k in range(first, first + pretrend_window_count(duration_days, window_weeks)):
             col = pre_window_column(k)
             if col not in universal_outcomes.columns:
                 break
@@ -702,8 +710,9 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
     by_window = pd.DataFrame(by_window, columns=["CAMPAIGN", "WINDOW_START_WEEK", "WINDOW_END_WEEK",
                                                  "GAP_CHANGE_PER_WEEK", "SE_PER_WEEK", "N_TREATED", "N_CONTROL"])
     draws = pd.concat(draws, ignore_index=True) if draws else pd.DataFrame(columns=["CAMPAIGN", "PLACEBO_WALD"])
-    log.info(f"Pre-trend windows per tested campaign: "
-             f"{tests['PRETREND_WINDOWS'].value_counts().sort_index().to_dict()}")
+    if campaigns is None:
+        log.info(f"Pre-trend windows per tested campaign: "
+                 f"{tests['PRETREND_WINDOWS'].value_counts().sort_index().to_dict()}")
     return tests, by_window, draws
 
 

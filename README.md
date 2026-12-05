@@ -46,8 +46,8 @@ For each campaign:
 3. Did the extra margin cover the cost of the discounts?
 4. Which kinds of campaigns worked better, and what should run next?
 
-Not attempted: differences between kinds of households (for example frequent and
-occasional shoppers), calendar timing, channel (the display and mailer file is not used),
+Not attempted: differences between kinds of households beyond lighter and heavier buyers of
+a campaign's products, calendar timing, channel (the display and mailer file is not used),
 and a budget split across campaigns; with one campaign showing a lift there is nothing to
 split a budget over.
 

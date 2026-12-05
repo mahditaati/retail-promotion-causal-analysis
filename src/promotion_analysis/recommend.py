@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 # size the holdout. The recommendation follows the evidence:
 #   - A segment is recommended only if its dimension separates the segments
 #     (pattern_tests, P_PROFIT < 0.05) and its pooled profit interval is above 0.
+#   - Lighter or heavier buyers of the coupon products are named only if the
+#     profit difference between them, pooled over the campaigns where it was
+#     tested (segments.run_segment_effects), is significant at 5%.
 #   - Otherwise the next campaign is a randomized test of the mechanic of the
 #     campaign(s) with a lift and a profit interval above 0 (verdict confirmed
 #     or likely profit), not a roll-out: with this many campaigns tested, one
@@ -49,6 +52,7 @@ def holdout_households(sd_change, effect, holdout_share):
 def generate_campaign_recommendations(
     pattern_summary, pattern_tests, campaign_level_patterns, post_selection_summary, margin_econ,
     household_arrays, duration_weeks_by_campaign, episodes, margin=0.30, holdout_share=0.20,
+    segment_pooled=None,
 ):
     log.info("Generating next-campaign recommendation, holdout design and stop list...")
     cp = campaign_level_patterns.set_index("CAMPAIGN")
@@ -81,6 +85,19 @@ def generate_campaign_recommendations(
     supported = pattern_summary[pattern_summary["DIMENSION"].isin(differing) & (pattern_summary["PROFIT_CI_LOW"] > 0)]
     if supported.empty:
         print("No dimension separates its segments: no supported pattern. No segment is recommended.")
+    buyer_group = None
+    if segment_pooled is not None and segment_pooled["N_CAMPAIGNS"].iloc[0] > 0:
+        row = segment_pooled.iloc[0]
+        print(f"Heavier minus lighter buyers of the coupon products, over {int(row['N_CAMPAIGNS'])} campaigns: profit "
+              f"{row['POOLED_PROFIT_DIFF_PER_WEEK']:.3f} $/household-week (SE {row['POOLED_SE']:.3f}, "
+              f"p {row['POOLED_P_VALUE']:.2f}).")
+        if row["POOLED_P_VALUE"] < 0.05:
+            buyer_group = "heavier" if row["POOLED_PROFIT_DIFF_PER_WEEK"] > 0 else "lighter"
+            print(f"Target the {buyer_group} buyers of the coupon products.")
+        else:
+            print("No difference between lighter and heavier buyers is supported: neither is recommended.")
+    elif segment_pooled is not None:
+        print("The difference between lighter and heavier buyers could not be tested in any campaign.")
 
     # ---- 3. Next campaign
     print("=" * 78)
@@ -188,4 +205,5 @@ def generate_campaign_recommendations(
         print(f"Unprofitable by design but measured on fewer than {MIN_COUPON_UNITS} coupon units, not acted on "
               f"(campaign: coupon units): " + ", ".join(f"{r['CAMPAIGN']}: {int(r['N_COUPON_UNITS'])}" for _, r in too_few.iterrows()))
 
-    return {"tested": tested, "recommended_profile": profile, "holdout_design": holdout, "stop_list": stop_list}
+    return {"tested": tested, "recommended_profile": profile, "holdout_design": holdout, "stop_list": stop_list,
+            "buyer_group": buyer_group}

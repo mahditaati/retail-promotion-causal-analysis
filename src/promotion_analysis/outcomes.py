@@ -120,12 +120,14 @@ def build_universal_outcomes(
       Y_BASELINE_POST_CATEGORY_SALES : category spend, scaled to the post window.
 
     Windows of window_weeks before the start, for the pre-trend test of the sales
-    lift (run_pretrend_test) and the baseline-length sensitivity, each scaled like
+    lift (run_pretrend_test), the split of buyers by level (segments.py) and the
+    baseline-length sensitivity, each scaled like
     the baselines (NaN for a household not in the panel from the window's start):
       Y_PRE_WINDOW_k_ELIGIBLE_SALES (pre_window_column(k); k = 1 is the nearest),
-                                  for k up to what any campaign's baseline, its
-                                  pre-trend windows (pretrend_window_count) and the
-                                  longest baseline the sensitivity uses need.
+                                  for k up to what any campaign's baseline, the
+                                  stretch of baseline length before it, the pre-trend
+                                  windows (pretrend_window_count) after that stretch,
+                                  and the longest baseline the sensitivity uses need.
       Y_EARLY_BASELINE_ELIGIBLE_SALES : eligible spend in the stretch of baseline
                                   length right before the baseline, the spend level of
                                   the level-adjusted DiD (NaN if not in the panel then).
@@ -169,9 +171,8 @@ def build_universal_outcomes(
     pre_days = {c: 7 * baseline_weeks[c] for c in windows}
     window_days = 7 * window_weeks
     n_windows = max(
-        max(baseline_weeks[c] // window_weeks
-            + max(pretrend_window_count(b["END_DAY"] - b["START_DAY"] + 1, window_weeks),
-                  baseline_weeks[c] // window_weeks)
+        max(2 * (baseline_weeks[c] // window_weeks)
+            + pretrend_window_count(b["END_DAY"] - b["START_DAY"] + 1, window_weeks)
             for c, b in windows.items()),
         Config.max_baseline_weeks // window_weeks,
     )
