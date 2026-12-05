@@ -6,6 +6,7 @@ import logging
 import numpy as np
 import pandas as pd
 
+from .bootstrap import profit_change
 from .config import Config
 from .economics import margin_on_shelf
 from .leaderboard import CONFIRMED_LOSS, LIKELY_LOSS, PROFIT_VERDICTS, Z_POWER
@@ -37,7 +38,7 @@ log = logging.getLogger(__name__)
 #     two-sided, 20% of the targeted households held out at random).
 # Stop list: confirmed and likely losses; campaigns that cannot be evaluated because too
 # few of their targeted households are left to compare, mostly because the others
-# had another campaign in the baseline weeks before or during (_comparison_rows); and campaigns whose retailer-paid coupon discount cannot
+# had another campaign in the baseline weeks before or during (comparison_rows); and campaigns whose retailer-paid coupon discount cannot
 # be earned back even if every coupon unit were an extra purchase
 # (UNPROFITABLE_BY_DESIGN), when that depth rests on enough coupon units.
 
@@ -152,10 +153,8 @@ def generate_campaign_recommendations(
     share = margin_econ.set_index("CAMPAIGN")["RETAILER_PRICE_SHARE"]
 
     def _profit_change_sd(campaign):
-        treated = household_arrays[campaign]["treated"]
-        change = (margin_on_shelf(margin, share[campaign]) * (treated["shelf_sales"] - treated["baseline_shelf_sales"])
-                  - (treated["cost"] - treated["baseline_cost"])) / duration_weeks_by_campaign[campaign]
-        return float(np.std(change, ddof=1))
+        change = profit_change(household_arrays[campaign]["treated"], margin_on_shelf(margin, share[campaign]))
+        return float(np.std(change / duration_weeks_by_campaign[campaign], ddof=1))
 
     sd = pd.Series({c: _profit_change_sd(c) for c in household_arrays}, name="SD")
     rows = [{"BASIS": f"campaign {c}", "SD_PROFIT_CHANGE": sd[c]} for c in profile.get("CAMPAIGN", pd.Series(dtype=int))]

@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .did import pool_campaign_effects, run_campaign_did
+from .economics import add_profit_outcomes
 
 log = logging.getLogger(__name__)
 
@@ -70,15 +71,8 @@ def run_post_selection_pipeline(
         "DID_ESTIMATE_PER_WEEK": "HELD_OUT_ESTIMATE_PER_WEEK", "SE_PER_WEEK": "HELD_OUT_SE_PER_WEEK",
     })
 
-    # Per household, margin at shelf price minus retailer-paid discounts; its DiD is the profit.
-    shelf_margin = uo_b["CAMPAIGN"].map(margin_on_shelf_by_campaign)
-    uo_b_profit = uo_b.assign(
-        Y_RETAILER_PROFIT=shelf_margin * uo_b["Y_ELIGIBLE_SHELF_SALES"] - uo_b["Y_ELIGIBLE_RETAILER_DISC"],
-        Y_BASELINE_RETAILER_PROFIT=shelf_margin * uo_b["Y_BASELINE_ELIGIBLE_SHELF_SALES"]
-        - uo_b["Y_BASELINE_ELIGIBLE_RETAILER_DISC"],
-    )
-    profit_b = run_campaign_did(ep_b, uo_b_profit, outcome_col="Y_RETAILER_PROFIT",
-                                         baseline_col="Y_BASELINE_RETAILER_PROFIT")
+    profit_b = run_campaign_did(ep_b, add_profit_outcomes(uo_b, margin_on_shelf_by_campaign),
+                                outcome_col="Y_RETAILER_PROFIT", baseline_col="Y_BASELINE_RETAILER_PROFIT")
     held_out = held_out.merge(
         profit_b[["CAMPAIGN", "DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK"]].rename(columns={
             "DID_ESTIMATE_PER_WEEK": "HELD_OUT_PROFIT_PER_WEEK", "SE_PER_WEEK": "HELD_OUT_PROFIT_SE_PER_WEEK",

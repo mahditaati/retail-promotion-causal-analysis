@@ -6,7 +6,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .did import _comparison_rows
+from .did import comparison_rows, comparison_setup
 from .economics import margin_on_shelf
 
 log = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 # --------------------------------------------------------------------------- #
 #
 # 1. build_household_arrays() builds, once per campaign, the same treated
-#    and control households as run_campaign_did (_comparison_rows) and
+#    and control households as run_campaign_did (comparison_rows) and
 #    returns one array per outcome per group: spend at shelf price, discounts the
 #    retailer pays, and rival sales, each with its pre-window baseline.
 #
@@ -53,17 +53,14 @@ OUTCOME_ARRAYS = {
 def build_household_arrays(episodes, universal_outcomes):
     """
     Same treated and control households as run_campaign_did
-    (_comparison_rows), returned as per-campaign arrays instead of a summary row,
+    (comparison_rows), returned as per-campaign arrays instead of a summary row,
     so downstream code can bootstrap-resample households directly.
 
     Returns ({campaign: {"treated": {name: array}, "control": {name: array}}},
     {campaign: duration in weeks}), with names from OUTCOME_ARRAYS.
     """
     log.info("Building per-household outcome arrays for the bootstrap...")
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
 
     arrays = {}
     duration_weeks_by_campaign = {}
@@ -71,7 +68,7 @@ def build_household_arrays(episodes, universal_outcomes):
     for campaign in windows.index:
         duration_weeks_by_campaign[campaign] = windows.loc[campaign, "DURATION_DAYS"] / 7.0
 
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
         )
         if len(treated_rows) < 10 or len(control_rows) < 10:
@@ -90,6 +87,12 @@ def _per_week_did(treated, control, name, duration_weeks, t=slice(None), c=slice
     change_treated = treated[name][t] - treated[f"baseline_{name}"][t]
     change_control = control[name][c] - control[f"baseline_{name}"][c]
     return (change_treated.mean() - change_control.mean()) / duration_weeks
+
+
+def profit_change(group, shelf_margin):
+    """Each household's change in the retailer's profit (arrays of build_household_arrays)."""
+    return (shelf_margin * (group["shelf_sales"] - group["baseline_shelf_sales"])
+            - (group["cost"] - group["baseline_cost"]))
 
 
 def _studentized_did(change_treated, change_control):
@@ -182,11 +185,8 @@ def bootstrap_roi_intervals(
         profit_lo, profit_hi = np.percentile(boot_profit, quantiles)
         funded_lo, funded_hi = np.percentile(boot_profit - boot_manuf_coupon, quantiles)
 
-        def _profit_change(group):
-            return (shelf_margin * (group["shelf_sales"] - group["baseline_shelf_sales"])
-                    - (group["cost"] - group["baseline_cost"]))
-
-        profit_p = placebo_p_value(_profit_change(treated), _profit_change(control), n_placebo, placebo_rng)
+        profit_p = placebo_p_value(profit_change(treated, shelf_margin), profit_change(control, shelf_margin),
+                                   n_placebo, placebo_rng)
 
         var_return, var_cost = boot_return.var(ddof=1), boot_cost.var(ddof=1)
         cov = np.cov(boot_return, boot_cost, ddof=1)[0, 1]

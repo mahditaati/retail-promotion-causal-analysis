@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .data import dedupe_coupon_table
-from .did import _comparison_rows
+from .did import comparison_rows, comparison_setup
 
 
 # --------------------------------------------------------------------------- #
@@ -244,17 +244,15 @@ def plot_post_campaign_window(episodes, universal_outcomes, cfg, tables, campaig
     """
     Weekly spend on the campaign's category (its coupon products and every
     product in their commodities, as in build_universal_outcomes) per household, for its treated households and its controls
-    (_comparison_rows, with no other campaign of their own up to the end of the
+    (comparison_rows, with no other campaign of their own up to the end of the
     post window, as in the post-window DiD) that are in the panel to its end,
     from pre_weeks before the start to the end of the post window (post_days).
     Only full weeks are drawn. Pull-forward would show as the
     treated line falling towards the controls after the campaign. The groups
     differ in level; the DiD compares changes, so read the gap, not the levels.
     """
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
-    treated_rows, control_rows = _comparison_rows(
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
+    treated_rows, control_rows = comparison_rows(
         campaign_id, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
         days_after_end=post_days,
     )

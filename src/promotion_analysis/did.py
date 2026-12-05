@@ -6,7 +6,7 @@ and checks.
   - coupon.csv is deduplicated on (CAMPAIGN, COUPON_UPC, PRODUCT_ID) before
     eligible products are counted (dedupe_coupon_table).
   - A household with another of its own campaigns in a window a comparison
-    uses is left out of that comparison (_comparison_rows): the baseline and
+    uses is left out of that comparison (comparison_rows): the baseline and
     the campaign window for the sales lift, and also the earlier or later
     windows a check uses, for that check.
   - The baseline of each campaign is as long as its coupon products' repurchase
@@ -196,7 +196,19 @@ def baseline_days(uo, campaign):
     return 7 * Config.pre_window_weeks
 
 
-def _comparison_rows(
+def comparison_setup(episodes, universal_outcomes):
+    """
+    What comparison_rows needs besides the campaign: each campaign's window
+    (START_DAY, END_DAY, DURATION_DAYS), the campaigns each household was
+    assigned to, and the households of universal_outcomes assigned to none.
+    """
+    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
+    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
+    return windows, linked_campaigns_by_hh, never_linked_hh
+
+
+def comparison_rows(
     campaign, windows, episodes, uo, linked_campaigns_by_hh, never_linked_hh,
     days_before_start: int | None = None,
     days_after_end: int = 0,
@@ -256,7 +268,7 @@ def run_campaign_did(
 ) -> pd.DataFrame:
     """
     For each campaign:
-      1. Treated and control households from _comparison_rows, clean from
+      1. Treated and control households from comparison_rows, clean from
          days_before_start before the start (by default the start of the
          baseline) to the end of the campaign, with
          both columns observed (a column of a window the household was not in
@@ -282,15 +294,11 @@ def run_campaign_did(
     log.info(f"DiD per campaign: {outcome_col} - {baseline_col}")
     results = []
 
-    # household -> set of campaigns they're linked to, for exclusion checks
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
 
     for campaign in windows.index:
         duration_weeks = max(windows.loc[campaign, "DURATION_DAYS"] / 7.0, 1e-9)
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
             days_before_start,
         )
@@ -429,7 +437,7 @@ def run_placebo_null(
     Where run_campaign_did's estimate sits when nothing happened.
 
     For each campaign with a direct estimate, households are drawn at random from
-    that campaign's own control pool (_comparison_rows over the same span as the
+    that campaign's own control pool (comparison_rows over the same span as the
     estimate it tests: days_before_start) and labelled treated (as many as the real
     treated group, at most half the pool); the rest of the pool are the controls.
     The same DiD is run on these fake groups, with the same columns, and divided
@@ -447,14 +455,12 @@ def run_placebo_null(
     log.info(f"Placebo null for {outcome_col} - {baseline_col}: {n_draws_per_campaign} fake treatments per campaign")
     rng = np.random.default_rng(seed)
 
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
 
     draws = []
     for campaign in windows.index:
         duration_weeks = max(windows.loc[campaign, "DURATION_DAYS"] / 7.0, 1e-9)
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
             days_before_start,
         )
@@ -534,14 +540,12 @@ def run_level_adjusted_did(
     Returns one row per campaign with a direct estimate: CAMPAIGN,
     ADJUSTED_DID_PER_WEEK, ADJUSTED_SE_PER_WEEK.
     """
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
 
     rows = []
     for campaign in windows.index:
         duration_weeks = max(windows.loc[campaign, "DURATION_DAYS"] / 7.0, 1e-9)
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
         )
         treated_rows = treated_rows.dropna(subset=[outcome_col, baseline_col, level_col])
@@ -642,9 +646,7 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
     if campaigns is None:
         log.info("Pre-trend test: the treated-control gap in the windows before the baseline against the baseline")
     rng = np.random.default_rng(seed)
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
     window_days = 7 * window_weeks
 
     tests, by_window, draws = [], [], []
@@ -652,7 +654,7 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
         duration_days = windows.loc[campaign, "DURATION_DAYS"]
         duration_weeks = max(duration_days / 7.0, 1e-9)
         args = (campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh)
-        treated_rows, control_rows = _comparison_rows(*args)
+        treated_rows, control_rows = comparison_rows(*args)
         treated_rows = treated_rows.dropna(subset=["Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES"])
         control_rows = control_rows.dropna(subset=["Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES"])
         if len(treated_rows) < min_households or len(control_rows) < min_households:
@@ -665,7 +667,7 @@ def run_pretrend_test(episodes, universal_outcomes, n_draws_per_campaign=2000, s
             col = pre_window_column(k)
             if col not in universal_outcomes.columns:
                 break
-            clean_t, clean_c = (set(rows["HOUSEHOLD_KEY"]) for rows in _comparison_rows(*args, k * window_days))
+            clean_t, clean_c = (set(rows["HOUSEHOLD_KEY"]) for rows in comparison_rows(*args, k * window_days))
             change = []
             for rows, clean in ((treated_rows, clean_t), (control_rows, clean_c)):
                 used = rows["HOUSEHOLD_KEY"].isin(clean) & rows[col].notna()

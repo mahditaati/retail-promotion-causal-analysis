@@ -7,7 +7,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .did import _comparison_rows, baseline_days, pool_campaign_effects, run_campaign_did
+from .did import baseline_days, comparison_rows, comparison_setup, pool_campaign_effects, run_campaign_did
 from .outcomes import fake_date_windows
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,23 @@ def margin_on_shelf(gross_margin, retailer_price_share):
     1 - (1 - m) * retailer_price_share of the shelf price.
     """
     return 1 - (1 - gross_margin) * retailer_price_share
+
+
+def add_profit_outcomes(universal_outcomes, margin_on_shelf_by_campaign):
+    """
+    The retailer's profit on each household's purchases of the coupon products:
+    the margin at shelf price minus the discounts the retailer pays, in the
+    campaign window (Y_RETAILER_PROFIT) and the baseline
+    (Y_BASELINE_RETAILER_PROFIT). Its DiD is the campaign's profit.
+    margin_on_shelf_by_campaign maps CAMPAIGN to margin_on_shelf(...).
+    """
+    margin = universal_outcomes["CAMPAIGN"].map(margin_on_shelf_by_campaign)
+    return universal_outcomes.assign(
+        Y_RETAILER_PROFIT=margin * universal_outcomes["Y_ELIGIBLE_SHELF_SALES"]
+        - universal_outcomes["Y_ELIGIBLE_RETAILER_DISC"],
+        Y_BASELINE_RETAILER_PROFIT=margin * universal_outcomes["Y_BASELINE_ELIGIBLE_SHELF_SALES"]
+        - universal_outcomes["Y_BASELINE_ELIGIBLE_RETAILER_DISC"],
+    )
 
 
 def compute_campaign_margin_economics(
@@ -186,7 +203,7 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
     on the category over this horizon.
 
     Each DiD keeps the households with no other campaign of their own in the
-    windows it compares (_comparison_rows): the real rival DiD the sales lift's
+    windows it compares (comparison_rows): the real rival DiD the sales lift's
     span, the post-window DiD that span and the post window, and a fake-date DiD
     also the fake windows, so that nothing ran for its households at the fake
     dates. A DiD with fewer than 10 such households on either side is not
@@ -203,12 +220,10 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
       (NaN without a post window)
     The N_TREATED columns count the treated households each DiD used.
     """
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
 
     def _did(campaign, days_before_start, days_after_end, outcome_col, baseline_col, weeks):
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh,
             days_before_start, days_after_end,
         )
@@ -223,7 +238,7 @@ def run_fake_date_checks(episodes, universal_outcomes, post_days_by_campaign):
 
     rows = []
     for campaign in windows.index:
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
         )
         if len(treated_rows) < 10 or len(control_rows) < 10:

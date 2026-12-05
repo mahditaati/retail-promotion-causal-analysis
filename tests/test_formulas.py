@@ -4,9 +4,10 @@ import pandas as pd
 import pytest
 
 from promotion_analysis.data import build_campaign_baseline_windows
+from promotion_analysis.did import holm_adjust
 from promotion_analysis.economics import margin_on_shelf
 from promotion_analysis.patterns import chi2_sf, cochran_q, inverse_variance_pool
-from promotion_analysis.leaderboard import Z_POWER, holm_adjust
+from promotion_analysis.leaderboard import Z_POWER
 from promotion_analysis.recommend import holdout_households
 
 

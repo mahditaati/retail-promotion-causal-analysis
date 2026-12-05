@@ -6,7 +6,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .did import _comparison_rows, baseline_days
+from .did import baseline_days, comparison_rows, comparison_setup
 
 log = logging.getLogger(__name__)
 
@@ -130,15 +130,13 @@ def run_instore_check(episodes, universal_outcomes, support, n_products, baskets
     over the DiD's SE) and MOVES_ESTIMATE (shift of half an SE or more).
     """
     log.info("Display and mailer check: did support of the coupon products change alike for treated and controls?")
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
 
     rows = []
     for campaign in windows.index:
         start, end, duration_days = windows.loc[campaign]
         treated, control = (r.dropna(subset=["Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES"]) for r in
-                            _comparison_rows(campaign, windows, episodes, universal_outcomes,
+                            comparison_rows(campaign, windows, episodes, universal_outcomes,
                                              linked_campaigns_by_hh, never_linked_hh))
         if len(treated) < min_households or len(control) < min_households:
             continue  # no direct estimate

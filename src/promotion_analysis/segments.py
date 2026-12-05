@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from .config import Config
-from .did import _comparison_rows, baseline_days, holm_adjust, run_pretrend_test
+from .did import baseline_days, comparison_rows, comparison_setup, holm_adjust, run_pretrend_test
+from .economics import add_profit_outcomes
 from .patterns import chi2_sf, cochran_q, inverse_variance_pool
 
 log = logging.getLogger(__name__)
@@ -49,25 +50,14 @@ log = logging.getLogger(__name__)
 SEGMENTS = ("LIGHTER", "HEAVIER")
 
 
-def _profit_outcomes(universal_outcomes, margin_on_shelf_by_campaign):
-    """Per household, margin at shelf price minus retailer-paid discounts, in the campaign window and baseline."""
-    margin = universal_outcomes["CAMPAIGN"].map(margin_on_shelf_by_campaign)
-    return universal_outcomes.assign(
-        Y_RETAILER_PROFIT=margin * universal_outcomes["Y_ELIGIBLE_SHELF_SALES"]
-        - universal_outcomes["Y_ELIGIBLE_RETAILER_DISC"],
-        Y_BASELINE_RETAILER_PROFIT=margin * universal_outcomes["Y_BASELINE_ELIGIBLE_SHELF_SALES"]
-        - universal_outcomes["Y_BASELINE_ELIGIBLE_RETAILER_DISC"],
-    )
-
-
-def _studentized_difference(changes):
-    """(heavier - lighter) DiD over its SE; changes = {segment: (treated array, control array)}."""
+def _difference(changes):
+    """(heavier - lighter) DiD and its SE; changes = {segment: (treated array, control array)}."""
     diffs, variances = [], []
     for segment in SEGMENTS:
         treated, control = changes[segment]
         diffs.append(treated.mean() - control.mean())
         variances.append(treated.var(ddof=1) / len(treated) + control.var(ddof=1) / len(control))
-    return (diffs[1] - diffs[0]) / np.sqrt(sum(variances))
+    return diffs[1] - diffs[0], np.sqrt(sum(variances))
 
 
 def run_segment_effects(episodes, universal_outcomes, margin_on_shelf_by_campaign, n_draws_per_campaign=2000,
@@ -87,17 +77,15 @@ def run_segment_effects(episodes, universal_outcomes, margin_on_shelf_by_campaig
     """
     log.info("Segment effects: lighter and heavier buyers of each campaign's coupon products")
     rng = np.random.default_rng(seed)
-    outcomes = _profit_outcomes(universal_outcomes, margin_on_shelf_by_campaign)
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY", "DURATION_DAYS"]]
+    outcomes = add_profit_outcomes(universal_outcomes, margin_on_shelf_by_campaign)
+    windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, outcomes)
     level = "Y_EARLY_BASELINE_ELIGIBLE_SALES"
     used = ["Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES", "Y_RETAILER_PROFIT", "Y_BASELINE_RETAILER_PROFIT", level]
 
     by_segment, by_campaign = [], []
     for campaign in windows.index:
         duration_weeks = windows.loc[campaign, "DURATION_DAYS"] / 7.0
-        treated_rows, control_rows = _comparison_rows(
+        treated_rows, control_rows = comparison_rows(
             campaign, windows, episodes, outcomes, linked_campaigns_by_hh, never_linked_hh
         )
         if len(treated_rows.dropna(subset=used[:2])) < min_households \
@@ -112,7 +100,7 @@ def run_segment_effects(episodes, universal_outcomes, margin_on_shelf_by_campaig
 
         changes, passes, enough = {}, [], True
         for segment, rows in segment_rows.items():
-            t, c = (r.dropna(subset=used) for r in _comparison_rows(
+            t, c = (r.dropna(subset=used) for r in comparison_rows(
                 campaign, windows, episodes, rows, linked_campaigns_by_hh, never_linked_hh))
             row = {"CAMPAIGN": campaign, "SEGMENT": segment, "LEVEL_SPLIT_PER_WEEK": split / duration_weeks,
                    "N_TREATED": len(t), "N_CONTROL": len(c)}
@@ -120,13 +108,15 @@ def run_segment_effects(episodes, universal_outcomes, margin_on_shelf_by_campaig
             if len(t) < min_households or len(c) < min_households:
                 enough = False
                 continue
+            pairs = {}
             for name, outcome, baseline in (("SALES_LIFT", "Y_ELIGIBLE_SALES", "Y_BASELINE_ELIGIBLE_SALES"),
                                             ("PROFIT", "Y_RETAILER_PROFIT", "Y_BASELINE_RETAILER_PROFIT")):
                 change_t = ((t[outcome] - t[baseline]) / duration_weeks).to_numpy()
                 change_c = ((c[outcome] - c[baseline]) / duration_weeks).to_numpy()
                 row[f"{name}_PER_WEEK"] = change_t.mean() - change_c.mean()
                 row[f"{name}_SE"] = np.sqrt(change_t.var(ddof=1) / len(change_t) + change_c.var(ddof=1) / len(change_c))
-            changes[segment] = (change_t, change_c)
+                pairs[name] = (change_t, change_c)
+            changes[segment] = pairs["PROFIT"]
             pretrend = run_pretrend_test(episodes, rows, n_draws_per_campaign=n_draws_per_campaign,
                                          seed=int(rng.integers(2**31)), campaigns=[campaign],
                                          skip_windows=split_windows)[0]
@@ -143,10 +133,8 @@ def run_segment_effects(episodes, universal_outcomes, margin_on_shelf_by_campaig
         elif not all(passes):
             result["NOTE"] = "a segment fails its pre-trend test"
         else:
-            diff = [changes[s][0].mean() - changes[s][1].mean() for s in SEGMENTS]
-            se = np.sqrt(sum(changes[s][0].var(ddof=1) / len(changes[s][0])
-                             + changes[s][1].var(ddof=1) / len(changes[s][1]) for s in SEGMENTS))
-            statistic = _studentized_difference(changes)
+            diff, se = _difference(changes)
+            statistic = diff / se
             null = np.empty(n_draws_per_campaign)
             for b in range(n_draws_per_campaign):
                 fake = {}
@@ -155,10 +143,11 @@ def run_segment_effects(episodes, universal_outcomes, margin_on_shelf_by_campaig
                     n_fake = min(len(changes[s][0]), len(pool) // 2)
                     order = rng.permutation(len(pool))
                     fake[s] = (pool[order[:n_fake]], pool[order[n_fake:]])
-                null[b] = _studentized_difference(fake)
+                fake_diff, fake_se = _difference(fake)
+                null[b] = fake_diff / fake_se
             upper = (1 + np.sum(null >= statistic)) / (n_draws_per_campaign + 1)
             lower = (1 + np.sum(null <= statistic)) / (n_draws_per_campaign + 1)
-            result.update({"TESTED": True, "NOTE": "tested", "PROFIT_DIFF_PER_WEEK": diff[1] - diff[0],
+            result.update({"TESTED": True, "NOTE": "tested", "PROFIT_DIFF_PER_WEEK": diff,
                            "PROFIT_DIFF_SE": se, "PROFIT_DIFF_P_VALUE": min(1.0, 2 * min(upper, lower))})
         by_campaign.append(result)
 

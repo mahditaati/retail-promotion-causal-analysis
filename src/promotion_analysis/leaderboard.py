@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .did import _comparison_rows, holm_adjust
+from .did import comparison_rows, comparison_setup, holm_adjust
 
 
 # --------------------------------------------------------------------------- #
@@ -130,25 +130,22 @@ def add_campaign_totals(master_leaderboard, pooled_results, episodes, universal_
                          profit), with a 95% interval from its SE
       PROFIT_TOTAL     : the bootstrap profit, with its 95% interval
     """
-    linked_campaigns_by_hh = episodes.groupby("HOUSEHOLD_KEY")["CAMPAIGN"].apply(set).to_dict()
-    never_linked_hh = set(universal_outcomes["HOUSEHOLD_KEY"].unique()) - set(linked_campaigns_by_hh)
-    campaign_windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")[["START_DAY", "END_DAY"]]
+    campaign_windows, linked_campaigns_by_hh, never_linked_hh = comparison_setup(episodes, universal_outcomes)
     redeemers = episodes[episodes["REDEEMED"] == 1].groupby("CAMPAIGN")["HOUSEHOLD_KEY"].apply(set).to_dict()
     n_redeemed = {}
     for campaign in campaign_windows.index:
-        treated_rows, _ = _comparison_rows(
+        treated_rows, _ = comparison_rows(
             campaign, campaign_windows, episodes, universal_outcomes, linked_campaigns_by_hh, never_linked_hh
         )
         n_redeemed[campaign] = int(treated_rows["HOUSEHOLD_KEY"].isin(redeemers.get(campaign, set())).sum())
 
-    windows = episodes.drop_duplicates("CAMPAIGN").set_index("CAMPAIGN")["DURATION_DAYS"]
     df = master_leaderboard.merge(
         pooled_results[["CAMPAIGN", "DID_ESTIMATE_PER_WEEK", "SE_PER_WEEK"]], on="CAMPAIGN", how="left"
     )
     df["N_TARGETED"] = df["CAMPAIGN"].map(episodes.groupby("CAMPAIGN").size())
     df["N_NOT_MEASURED"] = df["N_TARGETED"] - df["N_TREATED"]
     df["N_TREATED_REDEEMED"] = df["CAMPAIGN"].map(n_redeemed)
-    df["CAMPAIGN_WEEKS"] = df["CAMPAIGN"].map(windows) / 7
+    df["CAMPAIGN_WEEKS"] = df["CAMPAIGN"].map(campaign_windows["DURATION_DAYS"]) / 7
     household_weeks = (df["N_TREATED"] * df["CAMPAIGN_WEEKS"]).where(df["IS_DIRECT_ESTIMATE"] == 1)
     df["SALES_LIFT_TOTAL"] = df["DID_ESTIMATE_PER_WEEK"] * household_weeks
     df["SALES_LIFT_TOTAL_CI_LOW"] = (df["DID_ESTIMATE_PER_WEEK"] - 1.96 * df["SE_PER_WEEK"]) * household_weeks
