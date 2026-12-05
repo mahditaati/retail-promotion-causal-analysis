@@ -12,16 +12,15 @@ the checks.
 | | Submitted | Now |
 |---|---|---|
 | Campaigns with an estimate of their own | 28 of 30 | 13 of 30 |
-| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 confirmed profit (on 16 households), 11 no detectable lift, 1 fails the pre-trend test, 17 not estimable |
+| Verdicts | 11 confirmed loss, 9 unreliable, 7 inconclusive, 2 not bootstrapped, 1 false positive (winner's curse) | 1 confirmed profit (on 13 households), 10 no detectable lift, 1 inconclusive, 1 fails the pre-trend test, 17 not estimable |
 | Campaign 18, sales lift ($ per household-week) | 15.15 | 0.08 (shrunk); its own DiD is -0.18 |
 | Campaign 13, sales lift | 10.60 | 0.06 (shrunk); its own DiD is -0.84 |
 | Campaign 8, sales lift | 7.26 | 0.06 (shrunk); its own DiD is -0.46 |
 
 The large lifts of the submission came from overlapping campaigns, from comparing unlike
 quantities and from the choice of control households, not from the campaigns. With those fixed,
-one campaign out of thirteen shows a lift and a profit interval above 0, on 16 households, and
-its profit does not hold after a correction for testing thirteen campaigns. None shows a loss
-beyond chance.
+one campaign out of thirteen shows a lift and a profit that hold after a correction for testing
+thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss beyond chance.
 
 ## Baseline and estimation
 
@@ -47,6 +46,14 @@ beyond chance.
   The estimates and verdicts do not change. Of the 13 campaigns, the post-window comparison is
   no longer run for 4, its fake-date check for 6, and the rest-of-category fake-date check for 2.
   (`74ed13b`)
+- **The baseline was shorter than the products' repurchase cycle.** It was a fixed 4 weeks, while
+  a household buys most TypeB baskets every 5 to 11 weeks; such a baseline mostly records whether
+  a purchase fell inside it, and catches any dip that led to the targeting. Each baseline now
+  covers the 75th-percentile gap between purchases of the campaign's coupon products, in 4-week
+  windows from 4 to 12 weeks; four of the five TypeA baskets, bought every 2 to 4 weeks, keep 4
+  weeks and their households. A table reruns the lift with 4, 8 and 12 weeks. Campaign 19 (8 weeks): lift 2.38 to
+  2.00 on 13 households instead of 16, still a confirmed profit with any of the three lengths.
+  (`2ac8cc9`)
 - **Samples depended on shopping after the campaign.** A household was compared if it shopped at
   all in the post window, and households that had left the panel were kept as zero spend. Now the
   sample is the households in the panel over the weeks compared, whatever they bought. (`27f3ddd`)
@@ -66,6 +73,12 @@ beyond chance.
   inside the placebo distribution, which means the comparison measured nothing. The placebo is now
   a significance test, and a separate pre-trend test reruns the design with a fake start date four
   weeks earlier. (`3b751f0`)
+- **The pre-trend test looked at one window.** It now compares every 4-week window before the
+  baseline, as many as cover the campaign's length, with one joint test against its placebo
+  null, and a figure shows the gap in each window. Campaign 13 now fails it (its gap moved by
+  about $3.4 a week between two earlier windows); campaign 2, which failed, has too few clean
+  households that far back and is not tested. A failed test is not corrected with a trend line:
+  targeted households drift back towards the others at a pace that slows and stops. (`2ac8cc9`)
 - **The placebo null was too narrow.** Fake treated groups drawn from control households carry
   only the controls' spread; targeted households vary more. The test now compares estimate / SE,
   over 2,000 draws per campaign. Campaigns with a detected lift: five to one. (`44ad3be`)
