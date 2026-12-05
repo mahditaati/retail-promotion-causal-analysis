@@ -21,7 +21,8 @@ log = logging.getLogger(__name__)
 # Reads the results of the earlier steps; no new estimation except the spread used to
 # size the holdout. The recommendation follows the evidence:
 #   - A segment is recommended only if its dimension separates the segments
-#     (pattern_tests, P_PROFIT < 0.05) and its pooled profit interval is above 0.
+#     (pattern_tests, P_PROFIT_HOLM < 0.05: Holm over the dimensions) and its
+#     pooled profit interval is above 0.
 #   - Lighter or heavier buyers of the coupon products are named only if the
 #     profit difference between them, pooled over the campaigns where it was
 #     tested (segments.run_segment_effects), is significant at 5%.
@@ -81,8 +82,9 @@ def generate_campaign_recommendations(
           f"(SE {overall['LIFT_SE']:.3f}), profit {overall['POOLED_PROFIT_PER_WEEK']:.3f} "
           f"(95% CI {overall['PROFIT_CI_LOW']:.3f} to {overall['PROFIT_CI_HIGH']:.3f}) $/household-week.")
     for _, test in pattern_tests.iterrows():
-        print(f"- {test['DIMENSION']:<20} segments differ? lift p {test['P_LIFT']:.2f}, profit p {test['P_PROFIT']:.2f}")
-    differing = set(pattern_tests.loc[pattern_tests["P_PROFIT"] < 0.05, "DIMENSION"])
+        print(f"- {test['DIMENSION']:<20} segments differ? lift p {test['P_LIFT']:.2f} (Holm {test['P_LIFT_HOLM']:.2f}), "
+              f"profit p {test['P_PROFIT']:.2f} (Holm {test['P_PROFIT_HOLM']:.2f})")
+    differing = set(pattern_tests.loc[pattern_tests["P_PROFIT_HOLM"] < 0.05, "DIMENSION"])
     supported = pattern_summary[pattern_summary["DIMENSION"].isin(differing) & (pattern_summary["PROFIT_CI_LOW"] > 0)]
     if supported.empty:
         print("No dimension separates its segments: no supported pattern. No segment is recommended.")

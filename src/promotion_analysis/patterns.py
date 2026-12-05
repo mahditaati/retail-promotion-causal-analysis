@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .data import dedupe_coupon_table
+from .did import holm_adjust
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,9 @@ log = logging.getLogger(__name__)
 # A pattern is supported only if the segments of a dimension differ by more
 # than noise: Cochran's Q on the segment estimates, chi-square with
 # (segments - 1) degrees of freedom. With a dozen campaigns spread over 2-4
-# segments, one segment's interval clearing 0 is not a pattern on its own.
+# segments, one segment's interval clearing 0 is not a pattern on its own. The
+# dimensions are tested together, so their p-values get a Holm correction: with
+# five of them, one below 0.05 would come from chance about one time in four.
 #
 # Differences between kinds of households need the DiD within household groups
 # of one campaign, not a comparison across campaigns: segments.py.
@@ -80,7 +83,9 @@ def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leade
                                 used (own estimate, passes the pre-trend test),
                                 plus a row with all of them (DIMENSION "ALL");
       pattern_tests           : per dimension, Cochran's Q and p for lift and
-                                profit (do the segments differ?).
+                                profit (do the segments differ?), and the p
+                                values Holm-adjusted over the dimensions
+                                (P_LIFT_HOLM, P_PROFIT_HOLM).
     """
     log.info("Pooling campaign estimates by type, coupon depth, department, duration and in-store support...")
     coupon = dedupe_coupon_table(tables["coupon"])
@@ -165,7 +170,9 @@ def discover_cross_campaign_patterns(pooled_results, roi_intervals, master_leade
 
     pattern_summary = pd.DataFrame(summary_rows)
     pattern_tests = pd.DataFrame(test_rows)
+    pattern_tests["P_LIFT_HOLM"] = holm_adjust(pattern_tests["P_LIFT"])
+    pattern_tests["P_PROFIT_HOLM"] = holm_adjust(pattern_tests["P_PROFIT"])
     log.info(f"Patterns from {len(used)} campaigns (own estimate, pass the pre-trend test). "
-             f"Segments differ in profit at p < 0.05 on {int((pattern_tests['P_PROFIT'] < 0.05).sum())} "
+             f"Segments differ in profit at Holm p < 0.05 on {int((pattern_tests['P_PROFIT_HOLM'] < 0.05).sum())} "
              f"of {len(pattern_tests)} dimensions.")
     return base, pattern_summary, pattern_tests

@@ -19,8 +19,8 @@ from .did import comparison_rows, comparison_setup
 #
 #   1. Segment charts (one per dimension): pooled profit per segment with its
 #      95% interval, and in the title whether the segments differ at all
-#      (pattern_tests), so a segment that looks good by chance is not read as a
-#      finding.
+#      (pattern_tests, with the Holm-adjusted p), so a segment that looks good
+#      by chance is not read as a finding.
 #   2. Discount-depth scatter: every campaign's coupon depth vs its profit per
 #      household-week, colored by VERDICT.
 #   3. Leaderboard chart: campaigns by profit with their bootstrap CIs as error
@@ -49,7 +49,8 @@ def plot_segment_bars(pattern_summary, pattern_tests, save_dir="pipeline_output"
         labels = [f"{value} (n={n})" for value, n in zip(seg["SEGMENT_VALUE"], seg["N_CAMPAIGNS"])]
         ax.barh(labels, seg["POOLED_PROFIT_PER_WEEK"], xerr=1.96 * seg["PROFIT_SE"], color="#9ecae1", capsize=3)
         ax.axvline(0, color="black", linewidth=0.8)
-        ax.set_title(f"{dim}\nsegments differ: p = {tests.loc[dim, 'P_PROFIT']:.2f}", fontsize=10)
+        ax.set_title(f"{dim}\nsegments differ: p = {tests.loc[dim, 'P_PROFIT']:.2f} "
+                     f"(Holm {tests.loc[dim, 'P_PROFIT_HOLM']:.2f})", fontsize=10)
         ax.set_xlabel("Pooled profit ($ per household-week, 95% CI)")
     fig.tight_layout()
     fig.savefig(f"{save_dir}/fig_pattern_segments.png", dpi=150, bbox_inches="tight")
