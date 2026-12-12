@@ -323,7 +323,7 @@ be 30% of what the retailer takes in on a product.
   campaign's products.
 - **Display and mailer support does not explain the lifts.** Its change from the
   baseline differed between targeted and control households by at most {max_gap * 100:.2f}
-  percentage points; adjusting for it moves no lift by more than {max_shift_instore:.2f} SE.
+  percentage points; adjusting for it moves each lift by at most {max_shift_instore:.2f} SE.
 - **Next step:** re-test campaign 19's mechanic with a randomized holdout. Stop running
   overlapping campaigns on the same households, so that campaigns can be measured.
 
@@ -413,8 +413,8 @@ the baseline: the comparison could not have seen a lift of that size.
   confirm.
 - **Level-adjusted DiD.** The DiD is adjusted for each household's earlier spend
   level. It correlates {corr_adj:.3f} with the plain DiD. Campaign {int(big_shift.name)} moves most: from
-  {m(big_shift['DID_ESTIMATE_PER_WEEK'])} to {m(big_shift['ADJUSTED_DID_PER_WEEK'])} ({max_shift_se:.2f} SE), both inside the noise. No other moves by
-  more than {next_shift:.2f} SE.
+  {m(big_shift['DID_ESTIMATE_PER_WEEK'])} to {m(big_shift['ADJUSTED_DID_PER_WEEK'])} ({max_shift_se:.2f} SE), both inside the noise. Each other campaign
+  moves by at most {next_shift:.2f} SE.
 - **Winner's curse.** Campaigns are ranked on a random half of the households. The
   top three ({winners}) promised a lift of {m(ranking, 3)}. On the other half they gave
   {m(held_lift, 3)} (SE {m(held_lift_se, 3)}) and a profit of {m(held_profit, 3)}
@@ -441,7 +441,7 @@ covariates, on the same households.
 {ins_rows}
 
 The largest gap is {max_gap * 100:.2f} percentage points. A few gaps are beyond their noise,
-but all are too small to matter: no lift moves by more than {max_shift_instore:.2f} SE. The lifts
+but all are too small to matter: each lift moves by at most {max_shift_instore:.2f} SE. The lifts
 are not support in disguise.
 
 ## Rest of the category and the weeks after

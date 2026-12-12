@@ -20,7 +20,8 @@ the checks.
 The large lifts of the submission came from overlapping campaigns, from comparing unlike
 quantities and from the choice of control households, not from the campaigns. With those fixed,
 one campaign out of thirteen shows a lift and a profit that hold after a correction for testing
-thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss beyond chance.
+thirteen campaigns, on 13 households, of which 6 bought the coupon products during the
+campaign. None shows a loss beyond chance.
 
 ## Baseline and estimation
 
@@ -98,7 +99,7 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
 - **In-store display and mailer were not looked at.** They are store-wide, and their
   change from the baseline to the campaign weeks was the same for targeted and control
   households (within half a percentage point of the coupon products); adjusting the lifts
-  for it moves none by more than 0.1 standard errors. (`4481d90`)
+  for it moves each by at most 0.1 standard errors. (`4481d90`)
 
 ## Cannibalization and pulled-forward demand
 

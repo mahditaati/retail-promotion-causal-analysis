@@ -376,7 +376,7 @@ function fig(s, name, x, y, w, h, alt) { s.addImage({ path: path.join(figDir, na
     ["Cannibalization is reported, not counted", "We could not separate it from drift between heavy and light shoppers: the same changes appear at fake dates. Campaign 7's category fell, but among heavy buyers, and controls who bought as much fell too."],
     ["Parallel trends are checked, not proven", "The pre-trend test shows that groups moved together before the baseline; it cannot prove they would have after."],
     ["Totals cover the households measured", "Targeted households with another campaign in the same weeks are left out; their change mixes two campaigns."],
-    ["Display and mailer: checked, not randomized", `They changed nearly alike for both groups (within ${D.instore.max_gap_pp.toFixed(1)} percentage points) and move no lift by over ${D.instore.max_shift.toFixed(1)} SE. Fixed costs, free goods and stockouts are not in the data.`],
+    ["Display and mailer: checked, not randomized", `They changed nearly alike for both groups (within ${D.instore.max_gap_pp.toFixed(1)} percentage points) and move each lift by at most ${D.instore.max_shift.toFixed(1)} SE. Fixed costs, free goods and stockouts are not in the data.`],
     ["Small samples", `Campaign 19 rests on ${c19.n} households, and ${D.not_est.length} campaigns have fewer than 10. Shrinkage and the Holm correction guard against chance, not against too little data.`],
   ];
   const cw = (CW - 0.3) / 2;

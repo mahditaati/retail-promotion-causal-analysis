@@ -79,7 +79,8 @@ Alternatives tried and rejected:
 
 - **Matching controls on past spend** (propensity matching, the submitted method).
   Controls picked for a high past spend partly fell back later, and that fall showed up
-  as lift: campaign 13 had a lift of 4.38 with matching and −0.72 without.
+  as lift: campaign 13 had a lift of 4.38 with matching and −0.72 without, at the stage
+  of the analysis when matching was dropped.
 - **Counting the rest-of-category and after-campaign changes in profit.** The same
   comparisons at fake dates, when no campaign ran, move as much or more, so they measure
   drift between heavy and light shoppers, not cannibalization or pulled-forward demand.
@@ -104,8 +105,8 @@ Alternatives tried and rejected:
   bias the lifts toward zero.
 - **In-store display and mailer support is store-wide.** Targeted and control households
   shop in the same stores, so its change from the baseline to the campaign differed by at
-  most half a percentage point between them; adjusting the lifts for it moves none by more
-  than 0.1 standard errors.
+  most half a percentage point between them; adjusting the lifts for it moves each by at
+  most 0.1 standard errors.
 - Households in the panel with no trip in a window count as zero spend. Households that
   joined late or left during the weeks compared are not compared; a check that uses
   earlier or later weeks leaves out only the households it cannot use there.

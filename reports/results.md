@@ -39,7 +39,7 @@ be 30% of what the retailer takes in on a product.
   campaign's products.
 - **Display and mailer support does not explain the lifts.** Its change from the
   baseline differed between targeted and control households by at most 0.48
-  percentage points; adjusting for it moves no lift by more than 0.10 SE.
+  percentage points; adjusting for it moves each lift by at most 0.10 SE.
 - **Next step:** re-test campaign 19's mechanic with a randomized holdout. Stop running
   overlapping campaigns on the same households, so that campaigns can be measured.
 
@@ -165,8 +165,8 @@ the baseline: the comparison could not have seen a lift of that size.
   confirm.
 - **Level-adjusted DiD.** The DiD is adjusted for each household's earlier spend
   level. It correlates 0.990 with the plain DiD. Campaign 5 moves most: from
-  0.13 to −0.12 (1.18 SE), both inside the noise. No other moves by
-  more than 0.62 SE.
+  0.13 to −0.12 (1.18 SE), both inside the noise. Each other campaign
+  moves by at most 0.62 SE.
 - **Winner's curse.** Campaigns are ranked on a random half of the households. The
   top three (4, 29, 5) promised a lift of 0.207. On the other half they gave
   0.130 (SE 0.153) and a profit of 0.063
@@ -205,7 +205,7 @@ covariates, on the same households.
 | 13 | −0.03 (0.01) | 0.01 (0.01) | −0.84 | −0.78 | 0.08 |
 
 The largest gap is 0.48 percentage points. A few gaps are beyond their noise,
-but all are too small to matter: no lift moves by more than 0.10 SE. The lifts
+but all are too small to matter: each lift moves by at most 0.10 SE. The lifts
 are not support in disguise.
 
 ## Rest of the category and the weeks after
