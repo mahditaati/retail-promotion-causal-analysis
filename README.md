@@ -117,11 +117,15 @@ Alternatives tried and rejected:
 ├── notebooks/
 │   └── promotion_analysis.ipynb   # the analysis, step by step, with its results
 ├── src/promotion_analysis/        # the functions the notebook calls, one module per step
-├── reports/                       # results.md, its figures and the slides
+├── reports/                       # results.md, its figures and the slides (generated)
+├── scripts/
+│   ├── make_results.py            # writes reports/results.md from the notebook outputs
+│   └── slides/                    # builds reports/presentation.pptx and .pdf (optional, Node.js)
 ├── tests/                         # formula checks and a DiD run on synthetic data
 ├── data/                          # Dunnhumby CSV files go here (not tracked)
 ├── docs/
-│   └── CHANGES_SINCE_HACKATHON.md # what changed after the submission
+│   ├── CHANGES_SINCE_HACKATHON.md # what changed after the submission
+│   └── DEVELOPMENT.md             # how the parts fit, rerunning, making a change
 ├── pyproject.toml
 └── requirements.txt
 ```
@@ -145,6 +149,9 @@ cells. Results and figures are written to `pipeline_output/`. The tests need no 
 ```bash
 python -m pytest
 ```
+
+To rebuild the results page and the slides from a new run, or before changing the code, see
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Team
 

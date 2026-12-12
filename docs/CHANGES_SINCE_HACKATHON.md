@@ -175,3 +175,5 @@ thirteen campaigns, on 13 households, of which 6 bought more. None shows a loss 
   run on synthetic households whose effect is known (`f3a8f3e`).
 - A results page with figures, `reports/results.md` (`3cf11f3`).
 - The slides rebuilt on the corrected results, `reports/presentation.pdf` (`7b81215`).
+- The scripts that write the results page and the slides are in `scripts/`, so both can be
+  rebuilt from a new run; `docs/DEVELOPMENT.md` describes the parts and how to change them.
