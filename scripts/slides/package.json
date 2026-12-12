@@ -1,0 +1,11 @@
+{
+  "name": "promotion-analysis-slides",
+  "private": true,
+  "description": "Builds reports/presentation.pptx from the notebook outputs",
+  "scripts": {
+    "build": "bash build.sh"
+  },
+  "dependencies": {
+    "pptxgenjs": "4.0.1"
+  }
+}

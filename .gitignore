@@ -5,6 +5,9 @@ data/*
 # Notebook outputs
 pipeline_output/
 
+# Slide builder dependencies
+node_modules/
+
 # Python
 __pycache__/
 *.py[cod]
